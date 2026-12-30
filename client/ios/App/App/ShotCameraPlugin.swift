@@ -22,10 +22,12 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     @MainActor private lazy var camera = ShotCamera(device: device, call: NativeVoicePlugin.shared.photoScreenCall, listener: self)
     @MainActor private var isShown = false
     private var observers = [NSObjectProtocol]()
+    private let copies = PickedCopies(caches: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0])
 
     public override func load() {
         // Left by an app that was killed: no page knows them any more.
         try? FileManager.default.removeItem(at: ShotCaptureDevice.folder)
+        copies.sweep()
         let center = NotificationCenter.default
         observers = [
             // The page that asked for the camera is gone.
@@ -181,8 +183,9 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     /// The page has read a file, or does not want it.
     @objc func discard(_ call: CAPPluginCall) {
         guard let path = call.getString("path") else { return call.reject("path is required") }
+        // Only its own, and the file picker's.
+        if copies.discard(path) { return call.resolve() }
         let file = URL(fileURLWithPath: path).standardizedFileURL
-        // Only its own.
         if file.deletingLastPathComponent().path == ShotCaptureDevice.folder.standardizedFileURL.path {
             try? FileManager.default.removeItem(at: file)
         }

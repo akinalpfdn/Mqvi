@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { GroupDM, JoinedGroup } from "../../api/groupDM";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
+import { usePictures } from "../../hooks/usePictures";
 import { changeGroup } from "../../stores/groupActions";
 import { useToastStore } from "../../stores/toastStore";
 import { AVATAR_OUTPUT_SIZE, MAX_AVATAR_UPLOAD_SIZE } from "../../utils/constants";
@@ -22,11 +23,19 @@ export default function GroupInfoEdit({ entry, group, back, close }: Props) {
   const [preview, setPreview] = useState<string>();
   const [crop, setCrop] = useState<string>();
   const [decoding, setDecoding] = useState(false);
-  const picker = useRef<HTMLInputElement>(null);
+  const isMounted = useRef(true);
   const reject = useFileRejectionNotice();
   const url = photo === null ? null : preview ?? group.avatar_url;
   const label = t(url ? "groupPhotoChange" : "groupPhotoAdd");
 
+  const { open, sources } = usePictures({
+    label, accept: "image/jpeg,image/png,image/webp,image/gif", maxBytes: MAX_AVATAR_UPLOAD_SIZE, onFiles: ([file]) => void pick(file),
+  });
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => { isMounted.current = false; };
+  }, []);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   useEffect(() => () => { if (crop) URL.revokeObjectURL(crop); }, [crop]);
 
@@ -41,11 +50,11 @@ export default function GroupInfoEdit({ entry, group, back, close }: Props) {
     image.src = src;
     try {
       await image.decode();
-      if (picker.current) setCrop(src);
+      if (isMounted.current) setCrop(src);
       else URL.revokeObjectURL(src);
     } catch {
       URL.revokeObjectURL(src);
-      if (picker.current) useToastStore.getState().addToast("error", t("groupPhotoInvalid"));
+      if (isMounted.current) useToastStore.getState().addToast("error", t("groupPhotoInvalid"));
     } finally { setDecoding(false); }
   }
 
@@ -53,23 +62,18 @@ export default function GroupInfoEdit({ entry, group, back, close }: Props) {
     if (busy || decoding || crop || !name.trim()) return;
     setBusy(true);
     try {
-      if (await changeGroup({ kind: "info", entry, name, description, photo }) && picker.current) close();
+      if (await changeGroup({ kind: "info", entry, name, description, photo }) && isMounted.current) close();
     } finally { setBusy(false); }
   }
 
   return <GroupDialog title={t("groupEdit")} close={crop ? () => setCrop(undefined) : back}>
     <form className="group-form group-info-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <div className="group-photo-field">
-        <button type="button" className="group-photo-select" disabled={busy || decoding} onClick={() => picker.current?.click()}>
+        <button type="button" className="group-photo-select" disabled={busy || decoding} onClick={open}>
           <GroupPhoto url={url} />
           {label}
         </button>
-        <input ref={picker} type="file" aria-label={label} accept="image/jpeg,image/png,image/webp,image/gif"
-          style={{ display: "none" }} onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (file) void pick(file);
-          }} />
+        {sources}
         {url && <button type="button" className="group-photo-remove" disabled={busy || decoding}
           aria-label={t("groupPhotoRemove")} title={t("groupPhotoRemove")}
           onClick={() => { setPreview(undefined); setPhoto(group.avatar_url ? null : undefined); }}>
@@ -86,7 +90,7 @@ export default function GroupInfoEdit({ entry, group, back, close }: Props) {
     {crop && createPortal(<div className="group-photo-crop">
       <ImageCropModal image={crop} aspect={1} isCircle maxWidth={AVATAR_OUTPUT_SIZE} maxHeight={AVATAR_OUTPUT_SIZE}
         onCancel={() => setCrop(undefined)} onApply={(blob) => {
-          if (!picker.current) return;
+          if (!isMounted.current) return;
           setPhoto(new File([blob], "group." + extensionForType(blob.type), { type: blob.type }));
           setPreview(URL.createObjectURL(blob));
           setCrop(undefined);

@@ -33,9 +33,9 @@ internal interface Gallery {
 
     companion object {
         /** Null on a phone without such a panel: it came with Android 14, and to those phones with an update. */
-        fun create(activity: Activity, most: Int, events: Events): Gallery? =
+        fun create(activity: Activity, most: Int, photosOnly: Boolean, events: Events): Gallery? =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
                 SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) >= 15
-            ) GalleryPanel(activity, most, events) else null
+            ) GalleryPanel(activity, most, photosOnly, events) else null
     }
 }

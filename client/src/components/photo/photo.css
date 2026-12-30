@@ -69,6 +69,8 @@
   background: rgba(0, 0, 0, .72);
   font-size: 15px;
 }
+/* Over the dialog or the settings that asked for the files. */
+.photo-busy-over { position: relative; z-index: 9600; }
 .photo-busy > p { margin: 0; font-variant-numeric: tabular-nums; }
 .photo-busy > .loading-indicator { width: 110px; height: auto; }
 .photo-stage[data-drawing="true"] { cursor: crosshair; }

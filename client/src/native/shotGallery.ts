@@ -13,7 +13,7 @@ export type GalleryFailure = "size" | "storage" | "unreadable";
 
 type ShotGalleryPlugin = {
   /** `shown` is false on phones without such a panel. `canGrow`: large, it scrolls through everything. */
-  open(options: { box: ShotBox; maxFiles: number; maxBytes: number }): Promise<{ shown: boolean; canGrow?: boolean }>;
+  open(options: { box: ShotBox; maxFiles: number; maxBytes: number; photosOnly: boolean }): Promise<{ shown: boolean; canGrow?: boolean }>;
   place(options: { box: ShotBox; large: boolean }): Promise<void>;
   show(options: { shown: boolean }): Promise<void>;
   /** Takes the user's mark away; says nothing about it. */

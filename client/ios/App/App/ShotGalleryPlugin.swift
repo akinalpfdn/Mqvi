@@ -36,11 +36,12 @@ public class ShotGalleryPlugin: CAPPlugin, CAPBridgedPlugin {
 
     deinit { observer.map(NotificationCenter.default.removeObserver) }
 
-    /// { box, maxFiles, maxBytes }. { shown: false } on a phone that has no such panel.
+    /// { box, maxFiles, maxBytes, photosOnly }. { shown: false } on a phone that has no such panel.
     @objc func open(_ call: CAPPluginCall) {
         guard let box = CGRect(box: call), let maxFiles = call.getInt("maxFiles"), let maxBytes = call.getDouble("maxBytes") else {
             return call.reject("box, maxFiles and maxBytes are required")
         }
+        let photosOnly = call.getBool("photosOnly") ?? false
         Task { @MainActor in
             self.hide()
             guard #available(iOS 17, *), let parent = self.bridge?.viewController, let page = self.bridge?.webView,
@@ -51,6 +52,7 @@ public class ShotGalleryPlugin: CAPPlugin, CAPBridgedPlugin {
             look.mode = .compact
             look.selection = .continuous
             look.selectionLimit = maxFiles
+            if photosOnly { look.filter = .images }
             look.disabledCapabilities = [.search, .stagingArea, .collectionNavigation, .selectionActions]
             look.edgesWithoutContentMargins = .all
             // As it is: the editor makes what everyone can show, and iOS would first write a long video anew.

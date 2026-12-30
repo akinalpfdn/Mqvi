@@ -200,7 +200,7 @@ function StickersModal({ place, onClose }: StickersModalProps) {
       return <SavedEditor library={held} marked={marked ?? NONE} onMark={(next) => setMarked(next.size > 0 ? next : null)} />;
     }
     if (pack && screen.name === "choose") {
-      return <PackChooser library={held} pack={pack} onAdd={takeFiles} onDone={goBack} openMenu={openMenu} />;
+      return <PackChooser library={held} pack={pack} onAdd={takeFiles} onDone={goBack} />;
     }
     if (pack) {
       return <PackEditor library={held} pack={pack} adding={adding[pack.id] ?? 0} marked={marked} onMark={setMarked} isRenaming={isRenaming}

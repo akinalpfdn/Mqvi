@@ -32,7 +32,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
   const [panel, setPanel] = useState<"unknown" | "none" | "row" | "growing">(() => (hasShotGallery() ? "unknown" : "none"));
   /** Every mark that stands: a file that comes for another one is not wanted. */
   const marks = useRef(new Set<string>());
-  const { maxFiles, maxBytes } = request;
+  const { maxFiles, maxBytes, photosOnly = false } = request;
 
   const forget = useCallback((id: string) => {
     marks.current.delete(id);
@@ -104,7 +104,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
     ];
     void Promise.all(handles).then(async () => {
       if (disposed) return;
-      const { shown, canGrow } = await ShotGallery.open({ box: boxOf(place), maxFiles, maxBytes });
+      const { shown, canGrow } = await ShotGallery.open({ box: boxOf(place), maxFiles, maxBytes, photosOnly });
       if (!disposed) setPanel(!shown ? "none" : canGrow ? "growing" : "row");
     }).catch((err) => {
       console.error("[shotGallery] the gallery did not open:", err);
@@ -116,7 +116,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
       for (const handle of handles) void handle.then((h) => h.remove()).catch(() => {});
       void ShotGallery.close().catch(() => {});
     };
-  }, [place, isThere, maxFiles, maxBytes]);
+  }, [place, isThere, maxFiles, maxBytes, photosOnly]);
 
   const isOpen = panel === "row" || panel === "growing";
   useEffect(() => {

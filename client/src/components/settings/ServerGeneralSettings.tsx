@@ -1,9 +1,10 @@
 /** ServerGeneralSettings — Server name, icon, invite settings, and LiveKit config (self-hosted, owner-only). */
 
 import { useSettingsDraft } from "./phoneSettingsNavigation";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
+import { usePictures } from "../../hooks/usePictures";
 import { useServerStore } from "../../stores/serverStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useActiveMembers } from "../../stores/memberStore";
@@ -46,7 +47,6 @@ function ServerGeneralSettings() {
   const [editDescription, setEditDescription] = useState("");
   const [editCategory, setEditCategory] = useState("");
   const [editAFKTimeout, setEditAFKTimeout] = useState(60);
-  const bannerInputRef = useRef<HTMLInputElement>(null);
   const [bannerCropImage, setBannerCropImage] = useState<string | null>(null);
   const [isBannerUploading, setIsBannerUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -205,6 +205,11 @@ function ServerGeneralSettings() {
     }
   }
 
+  const banner = usePictures({
+    label: t("serverBanner"), accept: "image/jpeg,image/png,image/gif,image/webp", maxBytes: MAX_BANNER_SIZE,
+    onFiles: ([file]) => handleBannerPick(file),
+  });
+
   function handleBannerPick(file: File) {
     if (file.size > MAX_BANNER_SIZE) {
       addToast("error", t("avatarMaxSize"));
@@ -305,7 +310,7 @@ function ServerGeneralSettings() {
         <button
           type="button"
           className="server-banner-upload"
-          onClick={() => bannerInputRef.current?.click()}
+          onClick={banner.open}
         >
           {server.banner_url ? (
             <img src={resolveAssetUrl(server.banner_url)} alt="" className="server-banner-img" />
@@ -313,17 +318,7 @@ function ServerGeneralSettings() {
             <span className="server-banner-placeholder">{t("serverBannerUpload")}</span>
           )}
         </button>
-        <input
-          ref={bannerInputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/gif,image/webp"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) handleBannerPick(f);
-            e.target.value = "";
-          }}
-        />
+        {banner.sources}
         {bannerCropImage && (
           <ImageCropModal
             image={bannerCropImage}

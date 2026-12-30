@@ -1,39 +1,24 @@
-/** AddPictures — the button for new pictures: files on a computer, the gallery or the camera on a phone. */
+/** AddPictures — the button for new pictures: files on a computer, the gallery, the camera or files on a phone. */
 
-import { useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useUIStore } from "../../stores/uiStore";
+import { usePictures } from "../../hooks/usePictures";
 import { PictureIcon } from "./StickerIcons";
-import type { OpenMenu } from "./StickersModal";
 
-type AddPicturesProps = { disabled: boolean; onAdd: (files: File[]) => void; openMenu: OpenMenu };
+type AddPicturesProps = {
+  /** How many more stickers can be saved. */
+  room: number;
+  onAdd: (files: File[]) => void;
+};
 
-function AddPictures({ disabled, onAdd, openMenu }: AddPicturesProps) {
+function AddPictures({ room, onAdd }: AddPicturesProps) {
   const { t } = useTranslation("chat");
-  const isPhone = useUIStore((s) => s.singleConversation);
-  const files = useRef<HTMLInputElement>(null);
-  const camera = useRef<HTMLInputElement>(null);
   const label = t("stickerAddPictures");
-
-  function handlePicked(e: React.ChangeEvent<HTMLInputElement>) {
-    const picked = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (picked.length > 0) onAdd(picked);
-  }
-
-  function handlePress(e: React.MouseEvent) {
-    if (!isPhone) return files.current?.click();
-    openMenu(e, [
-      { label: t("attachGallery"), onClick: () => files.current?.click() },
-      { label: t("attachCamera"), onClick: () => camera.current?.click() },
-    ], label);
-  }
+  const { open, sources } = usePictures({ label, accept: "image/*", maxFiles: Math.max(1, room), onFiles: onAdd });
 
   return (
     <>
-      <button type="button" className="sticker-action" disabled={disabled} onClick={handlePress}><PictureIcon />{label}</button>
-      <input ref={files} type="file" accept="image/*" multiple hidden aria-label={label} onChange={handlePicked} />
-      <input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label={t("attachCamera")} onChange={handlePicked} />
+      <button type="button" className="sticker-action" disabled={room <= 0} onClick={open}><PictureIcon />{label}</button>
+      {sources}
     </>
   );
 }

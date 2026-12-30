@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { Media } from "../native/videoEdit";
 
-export type ShotRequest = { maxFiles: number; maxBytes: number };
+/** `photosOnly`: whoever asks takes no videos. */
+export type ShotRequest = { maxFiles: number; maxBytes: number; photosOnly?: boolean };
 /** `system`: the user goes on with the phone's own camera app, because this one does not open. */
 export type ShotResult = { files: Media[]; system: boolean };
 

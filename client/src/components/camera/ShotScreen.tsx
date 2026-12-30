@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useNativePick } from "../../hooks/useNativePick";
 import { useConfirm } from "../../hooks/useConfirm";
-import { hasVideoEdit } from "../../native/videoEdit";
+import { discardVideos, hasVideoEdit } from "../../native/videoEdit";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useShotCameraStore, type ShotRequest } from "../../stores/shotCameraStore";
@@ -83,12 +83,12 @@ function ShotScreen({ request }: { request: ShotRequest }) {
   async function openGallery() {
     if (isPicking) return;
     setIsPicking(true);
-    const { files, videos } = await pickNative("media", request.maxBytes, request.maxFiles - taken.length, hasVideoEdit());
+    const media = await pickNative(request.photosOnly ? "images" : "media", request.maxBytes, request.maxFiles - taken.length, hasVideoEdit());
     setIsPicking(false);
     // Another request may have the screen by now.
-    if (files.length + videos.length && useShotCameraStore.getState().request === request) {
-      finish({ files: [...shot.passOn(), ...files, ...videos], system: false });
-    }
+    if (!media.length) return;
+    if (useShotCameraStore.getState().request === request) finish({ files: [...shot.passOn(), ...media], system: false });
+    else discardVideos(media);
   }
 
   function zoomTo(ratio: number) {
@@ -126,7 +126,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
   // Equal steps of the slider are equal steps to the eye.
   const span = lens ? Math.log(lens.maxZoom / lens.minZoom) : 0;
   const zoomAt = (part: number, from: number) => from * Math.exp(part * (lens ? Math.log(lens.maxZoom / from) : 0));
-  const hint = t(shot.isFull ? "shotFull" : shot.photosOnly ? "shotPhotosOnly" : "shotHint");
+  const hint = t(shot.isFull ? "shotFull" : request.photosOnly ? "shotPhotoHint" : shot.inCall ? "shotPhotosOnly" : "shotHint");
 
   return createPortal(
     <section className="shot-screen" data-large={isLarge} role="dialog" aria-modal="true" aria-label={t("attachCamera")} data-ready={!!lens}

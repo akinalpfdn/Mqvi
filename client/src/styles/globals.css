@@ -1501,7 +1501,6 @@ body.blur-enabled :is(.emoji-picker-anchored,.emoji-picker-sheet,.ch-tree-rename
 .bam-upload-preview { display:flex;align-items:center;gap:10px; }
 .bam-upload-img { width:40px;height:40px;border-radius:8px;object-fit:cover;border:1px solid var(--b1); }
 .bam-upload-change { background:none;border:none;color:var(--primary);font-size:13px;font-weight:600;cursor:pointer;text-decoration:underline; }
-.bam-file-input { display:none; }
 
 /* Color picker */
 .bam-gradient-toggle { display:flex;align-items:center;gap:6px;font-size:13px;color:var(--t1);cursor:pointer; }
@@ -3650,6 +3649,9 @@ dialog.desktop-update {
 /* ─── Report Modal ─── */
 .report-overlay { position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6); }
 .report-overlay.report-overlay-top { z-index:600; }
+/* The menu that asks where a picture comes from opens over the report. */
+.report-overlay ~ :is(.ctx-menu, .mobile-bottom-sheet-backdrop.open) { z-index:601; }
+.report-overlay ~ .mobile-bottom-sheet.open { z-index:602; }
 .report-modal { width:440px;max-width:90vw;max-height:85vh;background:var(--panel-bg);backdrop-filter:var(--panel-backdrop);-webkit-backdrop-filter:var(--panel-backdrop);border:1px solid var(--panel-border);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--panel-inset),var(--panel-shadow);animation:vpIn .15s ease-out; }
 .report-header { padding:20px 24px 0;display:flex;align-items:center;justify-content:space-between; }
 .report-title { font-size:20px;font-weight:700;color:var(--t0); }

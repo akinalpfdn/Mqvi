@@ -7,10 +7,10 @@ import { useDMStore } from "../../stores/dmStore";
 import { validateFiles } from "../../utils/fileValidation";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { useServerStore, selectServerE2EE } from "../../stores/serverStore";
-import { isPhoneVideo, type Media } from "../../native/videoEdit";
+import { hasVideoEdit, isPhoneVideo, type Media } from "../../native/videoEdit";
 import { hasShotCamera } from "../../native/shotCamera";
 import { useShotCameraStore } from "../../stores/shotCameraStore";
-import { supportsNativePicker, type PickKind } from "../../utils/nativePicker";
+import { releaseNativeFile, supportsNativePicker, type PickKind } from "../../utils/nativePicker";
 import { useNativePick } from "../../hooks/useNativePick";
 
 export function useComposerFiles(closePicker: () => void) {
@@ -28,7 +28,7 @@ export function useComposerFiles(closePicker: () => void) {
   const activeServerId = useServerStore((s) => s.activeServerId);
   const channelE2EE = useServerStore(selectServerE2EE(serverId ?? activeServerId));
   const [files, setFiles] = useState<File[]>([]);
-  /** Straight from the camera, to be looked at and worked on first. */
+  /** From the camera or the gallery, to be looked at and worked on first. */
   const [taken, setTaken] = useState<Media[] | null>(null);
   const current = useRef<File[]>([]);
   const replace = useCallback((next: File[]) => {
@@ -90,11 +90,19 @@ export function useComposerFiles(closePicker: () => void) {
   function pickFrom(kind: PickKind, ref: React.RefObject<HTMLInputElement | null>) {
     closePicker();
     const openInput = () => ref.current?.click();
-    if (kind === "camera") return openCamera(0, setTaken, openInput);
+    if (kind === "camera") return openCamera(0, openEditor, openInput);
     if (!supportsNativePicker(kind)) return openInput();
-    void pickNative(kind, attachmentLimit, MAX_ATTACHMENTS_PER_MESSAGE - files.length).then((picked) => {
-      if (picked.files.length > 0) acceptFiles(picked.files);
+    const room = MAX_ATTACHMENTS_PER_MESSAGE - files.length;
+    if (room <= 0) return addToast("info", t("shotFull"));
+    const isForEditor = kind !== "files";
+    void pickNative(kind, attachmentLimit, room, isForEditor && hasVideoEdit()).then((picked) => {
+      if (isForEditor) openEditor(picked);
+      else acceptFiles(picked.filter((one) => one instanceof File));
     });
+  }
+
+  function openEditor(media: Media[]) {
+    if (media.length) setTaken(media);
   }
 
   /** For more beside the `held` ones. `openInput` where only the page itself can ask for the phone's own camera. */
@@ -134,7 +142,15 @@ export function useComposerFiles(closePicker: () => void) {
     e.target.value = "";
   }
 
+  /** What a browser's gallery or camera brought: to the editor, as in the app. */
+  function handlePictureSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    openEditor(admit(Array.from(e.target.files ?? [])));
+    e.target.value = "";
+  }
+
   function handleFileRemove(index: number) {
+    const gone = current.current[index];
+    if (gone) releaseNativeFile(gone);
     replace(current.current.filter((_, i) => i !== index));
   }
 
@@ -153,5 +169,5 @@ export function useComposerFiles(closePicker: () => void) {
     admit,
   };
 
-  return { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handleFileRemove };
+  return { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };
 }

@@ -4,14 +4,13 @@
  */
 
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
-import { fileOfShot, ShotCamera } from "./shotCamera";
+import { discardFile, fileOfShot } from "./shotCamera";
 
 export type PhoneVideo = {
   path: string;
   name: string;
   size: number;
   mimeType: string;
-  /** Of the camera's and the row's we have a file of our own, which goes when nobody needs it any more. */
   from: "camera" | "row" | "gallery";
 };
 /** What a camera or a gallery brings: pictures are read into the page, videos are not. */
@@ -79,7 +78,5 @@ export const urlOfVideo = (video: PhoneVideo) => Capacitor.convertFileSrc(video.
 /** Reads it into the page. Its file stays. */
 export const fileOfVideo = (video: PhoneVideo): Promise<File> => fileOfShot(video);
 
-export function discardVideo(video: PhoneVideo) {
-  if (video.from !== "gallery") void ShotCamera.discard({ path: video.path }).catch(() => {});
-}
+export const discardVideo = (video: PhoneVideo) => discardFile(video.path);
 export const discardVideos = (media: Media[]) => media.filter(isPhoneVideo).forEach(discardVideo);

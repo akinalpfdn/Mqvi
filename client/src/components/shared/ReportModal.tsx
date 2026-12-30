@@ -3,11 +3,12 @@
  * and optional image evidence (drag & drop, paste, file input). Max 4 images.
  */
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { reportUser, messageContextToRequest, type ReportReason, type ReportMessageContext } from "../../api/report";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
+import { usePictures } from "../../hooks/usePictures";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { validateFiles, partitionFiles } from "../../utils/fileValidation";
 import { ALLOWED_IMAGE_TYPES } from "../../hooks/useImageAttach";
@@ -52,7 +53,6 @@ function ReportModal({ userId, username, message, onClose }: ReportModalProps) {
   const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
     useUploadProgress();
   const notifyRejected = useFileRejectionNotice();
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isValid = selectedReason !== null && description.trim().length >= 10;
 
@@ -109,12 +109,9 @@ function ReportModal({ userId, username, message, onClose }: ReportModalProps) {
     }
   }
 
-  /** File input change handler */
-  function handleFileInputChange(e: React.ChangeEvent<HTMLInputElement>) {
-    if (!e.target.files) return;
-    addFiles(Array.from(e.target.files));
-    e.target.value = "";
-  }
+  const { open, sources } = usePictures({
+    label: t("reportEvidenceLabel"), accept: "image/jpeg,image/png,image/gif,image/webp", maxFiles: MAX_EVIDENCE_FILES - files.length, onFiles: addFiles,
+  });
 
   async function handleSubmit() {
     if (!isValid || !selectedReason || isSubmitting) return;
@@ -236,21 +233,13 @@ function ReportModal({ userId, username, message, onClose }: ReportModalProps) {
               <button
                 type="button"
                 className="report-evidence-drop"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={open}
               >
                 <span className="report-evidence-hint">{t("reportEvidenceHint")}</span>
               </button>
             )}
 
-            {/* Hidden file input */}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/gif,image/webp"
-              multiple
-              style={{ display: "none" }}
-              onChange={handleFileInputChange}
-            />
+            {sources}
           </div>
 
           {uploadProgress && (

@@ -73,11 +73,17 @@ export async function fileOfShot(shot: ShotFile): Promise<File> {
   return new File([blob], shot.name ?? nameOfShot(shot.mimeType, new Date()), { type: shot.mimeType });
 }
 
+/**
+ * Takes a file off the phone: a shot, or the copy that iOS's file picker makes and forgets. The plugin leaves anything else
+ * alone, such as what Android's picker names, which is the gallery's own.
+ */
+export const discardFile = (path: string) => void ShotCamera.discard({ path }).catch(() => {});
+
 /** Brings a shot into the page and takes its file off the phone, whether that worked or not. */
 export async function readShot(shot: ShotFile): Promise<File> {
   try {
     return await fileOfShot(shot);
   } finally {
-    void ShotCamera.discard({ path: shot.path }).catch(() => {});
+    discardFile(shot.path);
   }
 }

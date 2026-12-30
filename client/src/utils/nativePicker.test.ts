@@ -1,16 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { pickMedia, convertFileSrc, getPlatform } = vi.hoisted(() => ({
+const { pickMedia, pickFiles, pickImages, discard, convertFileSrc, getPlatform } = vi.hoisted(() => ({
   pickMedia: vi.fn(),
+  pickFiles: vi.fn(),
+  pickImages: vi.fn(),
+  discard: vi.fn(async () => {}),
   convertFileSrc: vi.fn((path: string) => `capacitor://localhost/_capacitor_file_${path}`),
   getPlatform: vi.fn(() => "ios"),
 }));
 
-vi.mock("@capacitor/core", () => ({ Capacitor: { convertFileSrc, getPlatform } }));
-vi.mock("@capawesome/capacitor-file-picker", () => ({ FilePicker: { pickMedia } }));
+vi.mock("@capacitor/core", () => ({ Capacitor: { convertFileSrc, getPlatform }, registerPlugin: () => ({ discard }) }));
+vi.mock("@capawesome/capacitor-file-picker", () => ({ FilePicker: { pickMedia, pickFiles, pickImages } }));
 vi.mock("./constants", () => ({ isCapacitor: () => true }));
 
-import { pickNative } from "./nativePicker";
+import { nativePathOf, pickNative, releaseNativeFile } from "./nativePicker";
 
 /** One picked video, the shape the plugin returns for a clip recorded on the device. */
 function pickerReturns(size: number) {
@@ -43,7 +46,9 @@ function fetchReturns(status: number, byteLength: number) {
 describe("pickNative", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
-    pickMedia.mockReset();
+    for (const fn of [pickMedia, pickFiles, pickImages, discard]) fn.mockReset();
+    discard.mockResolvedValue(undefined);
+    getPlatform.mockReturnValue("ios");
   });
 
   it("should accept a file served with no status when the body arrives", async () => {
@@ -55,9 +60,9 @@ describe("pickNative", () => {
     const result = await pickNative("media", 25 * 1024 * 1024, 10);
 
     expect(result.skipped).toEqual([]);
-    expect(result.files).toHaveLength(1);
-    expect(result.files[0].file.type).toBe("video/quicktime");
-    expect(result.files[0].file.size).toBe(5_686_784);
+    expect(result.media).toHaveLength(1);
+    expect((result.media[0] as File).type).toBe("video/quicktime");
+    expect(result.media[0].size).toBe(5_686_784);
   });
 
   it("should skip a file whose body comes back empty", async () => {
@@ -67,7 +72,7 @@ describe("pickNative", () => {
 
     const result = await pickNative("media", 25 * 1024 * 1024, 10);
 
-    expect(result.files).toEqual([]);
+    expect(result.media).toEqual([]);
     expect(result.skipped).toEqual(["clip.mov"]);
   });
 
@@ -78,7 +83,7 @@ describe("pickNative", () => {
 
     const result = await pickNative("media", 25 * 1024 * 1024, 10);
 
-    expect(result.files).toEqual([]);
+    expect(result.media).toEqual([]);
     expect(result.skipped).toEqual(["clip.mov"]);
   });
 
@@ -90,5 +95,60 @@ describe("pickNative", () => {
 
     expect(result.oversized).toEqual([{ name: "clip.mov" }]);
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  const entry = (name: string, mimeType: string, size = 3) => ({ path: `file:///caches/${name}`, name, mimeType, size });
+  const gone = () => discard.mock.calls.map((call) => (call as unknown as [{ path: string }])[0].path);
+
+  it("should take the picker's copy of a photo off the phone as soon as it is read", async () => {
+    pickMedia.mockResolvedValue({ files: [entry("a.heic", "image/heic")] });
+    fetchReturns(0, 3);
+    await pickNative("media", 100, 10);
+    expect(gone()).toEqual(["file:///caches/a.heic"]);
+  });
+
+  it("should keep a video's copy until nothing needs its picture any more", async () => {
+    pickFiles.mockResolvedValue({ files: [entry("v.mov", "video/quicktime")] });
+    fetchReturns(0, 3);
+    const file = (await pickNative("files", 100, 10)).media[0] as File;
+    expect(gone()).toEqual([]);
+    expect(nativePathOf(file)).toBe("file:///caches/v.mov");
+    releaseNativeFile(file);
+    releaseNativeFile(file);
+    expect(gone()).toEqual(["file:///caches/v.mov"]);
+  });
+
+  it("should leave nothing behind of what is refused or cannot be read", async () => {
+    pickMedia.mockResolvedValue({ files: [entry("big.jpg", "image/jpeg", 200), entry("bad.jpg", "image/jpeg")] });
+    fetchReturns(0, 0);
+    await pickNative("media", 100, 10);
+    expect(gone()).toEqual(["file:///caches/big.jpg", "file:///caches/bad.jpg"]);
+  });
+
+  it("should keep photos and videos in the order they were picked", async () => {
+    pickMedia.mockResolvedValue({ files: [entry("1.jpg", "image/jpeg"), entry("2.mp4", "video/mp4", 999), entry("3.jpg", "image/jpeg")] });
+    fetchReturns(0, 3);
+    const { media } = await pickNative("media", 100, 10, true);
+    expect(media.map((one) => one.name)).toEqual(["1.jpg", "2.mp4", "3.jpg"]);
+  });
+
+  // The plugin lets the user pick a single file for any other number than none.
+  it.each([
+    ["android", "media", pickMedia, 5, 0], ["android", "images", pickImages, 1, 1], ["ios", "media", pickMedia, 5, 5],
+    ["ios", "files", pickFiles, 5, 0], ["android", "files", pickFiles, 5, 0],
+  ] as const)("should let several be picked on %s from the %s", async (platform, kind, picker, room, limit) => {
+    getPlatform.mockReturnValue(platform);
+    picker.mockResolvedValue({ files: [] });
+    await pickNative(kind, 100, room);
+    expect(picker).toHaveBeenCalledWith({ readData: false, limit });
+  });
+
+  it("should not read what is picked beyond the room, and name it", async () => {
+    pickFiles.mockResolvedValue({ files: ["1", "2", "3"].map((name) => entry(name, "image/jpeg")) });
+    fetchReturns(0, 3);
+    const { media, surplus } = await pickNative("files", 100, 2);
+    expect([media.length, surplus]).toEqual([2, [{ name: "3" }]]);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(gone()).toHaveLength(3);
   });
 });

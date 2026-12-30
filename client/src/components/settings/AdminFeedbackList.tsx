@@ -1,8 +1,9 @@
 /** AdminFeedbackList — Platform admin feedback ticket datagrid + detail view. */
 
-import { useEffect, useMemo, useReducer, useState, useCallback, useRef } from "react";
+import { useEffect, useMemo, useReducer, useState, useCallback } from "react";
 
 import { useMinuteClock } from "../../hooks/useMinuteClock";
+import { usePictures } from "../../hooks/usePictures";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import { useSettingsBadgeStore } from "../../stores/settingsBadgeStore";
@@ -70,7 +71,6 @@ function AdminFeedbackList() {
   const [replies, setReplies] = useState<FeedbackReply[]>([]);
   const [replyContent, setReplyContent] = useState("");
   const [replyFiles, setReplyFiles] = useState<File[]>([]);
-  const replyFileInputRef = useRef<HTMLInputElement>(null);
   const [isSendingReply, setIsSendingReply] = useState(false);
 
   const MAX_REPLY_FILES = 4;
@@ -81,6 +81,9 @@ function AdminFeedbackList() {
     isDragging: isReplyDragging,
     dragHandlers: replyDragHandlers,
   } = useImageAttach(setReplyFiles, MAX_REPLY_FILES, onReplyLimit, isFeedbackAttachment);
+  const { open, sources } = usePictures({
+    label: t("feedbackAttachmentsLabel"), accept: FEEDBACK_ACCEPT_ATTR, maxFiles: MAX_REPLY_FILES - replyFiles.length, onFiles: addReplyFiles,
+  });
 
   const query = useMemo(() => ({
     statuses: statusFilter, types: typeFilter, sort: sortKey, dir: sortDir,
@@ -350,22 +353,12 @@ function AdminFeedbackList() {
               <button
                 type="button"
                 className="report-evidence-drop"
-                onClick={() => replyFileInputRef.current?.click()}
+                onClick={open}
               >
                 <span className="report-evidence-hint">{t("feedbackEvidenceHint")}</span>
               </button>
             )}
-            <input
-              ref={replyFileInputRef}
-              type="file"
-              accept={FEEDBACK_ACCEPT_ATTR}
-              multiple
-              style={{ display: "none" }}
-              onChange={(e) => {
-                if (e.target.files) addReplyFiles(Array.from(e.target.files));
-                e.target.value = "";
-              }}
-            />
+            {sources}
           </div>
           {uploadProgress && (
             <UploadProgress

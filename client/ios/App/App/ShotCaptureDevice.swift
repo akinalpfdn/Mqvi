@@ -11,6 +11,8 @@ protocol ShotCaptureEvents: AnyObject {
     func onRecording(_ elapsedMs: Int)
     /// Another app or the system has the camera (true), or it is back (false).
     func onBlocked(_ blocked: Bool)
+    /// It stopped and does not run again. Asking once more is up to the user.
+    func onFailed()
 }
 
 /// The phone's camera, its picture under the page: the page is see-through while the photo screen is open and draws the
@@ -29,6 +31,8 @@ final class ShotCaptureDevice: NSObject, ShotCameraDevice {
         /// The zoom factor that looks like 1×: with an ultra-wide lens the device counts from that one.
         var base: CGFloat = 1
         var observers = [NSObjectProtocol]()
+        /// Each vain start is answered with another error.
+        var isLost = false
     }
 
     struct Unavailable: Error {}
@@ -282,9 +286,17 @@ final class ShotCaptureDevice: NSObject, ShotCameraDevice {
             self.events?.onBlocked(false)
         }
         on(.AVCaptureSessionRuntimeError) { [weak self] _ in
-            guard let self else { return }
-            // Media services were reset, for one. It runs again or it says that it is interrupted.
-            self.work.async { capture.session.startRunning() }
+            guard let self, !capture.isLost else { return }
+            // Media services were reset, for one.
+            self.work.async {
+                capture.session.startRunning()
+                guard !capture.session.isRunning, !capture.session.isInterrupted else { return }
+                Task { @MainActor in
+                    guard self.current === capture, !capture.isLost else { return }
+                    capture.isLost = true
+                    self.events?.onFailed()
+                }
+            }
         }
     }
 

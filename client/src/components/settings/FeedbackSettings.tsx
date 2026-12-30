@@ -1,7 +1,7 @@
 /** FeedbackSettings — Submit feedback tickets and view your ticket history. */
 
 import { useSettingsDraft, useSettingsDetail } from "./phoneSettingsNavigation";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useToastStore } from "../../stores/toastStore";
 import { useSettingsBadgeStore } from "../../stores/settingsBadgeStore";
@@ -15,6 +15,7 @@ import {
 import type { FeedbackTicket, FeedbackReply, FeedbackType } from "../../types";
 import { resolveAssetUrl } from "../../utils/constants";
 import { useAttachmentViewer } from "../../hooks/useAttachmentViewer";
+import { usePictures } from "../../hooks/usePictures";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { validateFiles, partitionFiles } from "../../utils/fileValidation";
@@ -42,7 +43,6 @@ function FeedbackSettings() {
   const [replies, setReplies] = useState<FeedbackReply[]>([]);
   const [replyContent, setReplyContent] = useState("");
   const [replyFiles, setReplyFiles] = useState<File[]>([]);
-  const replyFileInputRef = useRef<HTMLInputElement>(null);
   const [isSendingReply, setIsSendingReply] = useState(false);
 
   // Create form state
@@ -50,7 +50,6 @@ function FeedbackSettings() {
   const [formSubject, setFormSubject] = useState("");
   const [formContent, setFormContent] = useState("");
   const [formFiles, setFormFiles] = useState<File[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   useSettingsDraft(view === "create" ? !!(formSubject || formContent || formFiles.length) :
     view === "detail" && !!(replyContent || replyFiles.length), isSubmitting || isSendingReply);
@@ -98,6 +97,9 @@ function FeedbackSettings() {
     isDragging: isReplyDragging,
     dragHandlers: replyDragHandlers,
   } = useImageAttach(setReplyFiles, MAX_FILES, onReplyLimit, isFeedbackAttachment);
+  const label = t("feedbackAttachmentsLabel");
+  const formPictures = usePictures({ label, accept: FEEDBACK_ACCEPT_ATTR, maxFiles: MAX_FILES - formFiles.length, onFiles: addFiles });
+  const replyPictures = usePictures({ label, accept: FEEDBACK_ACCEPT_ATTR, maxFiles: MAX_FILES - replyFiles.length, onFiles: addReplyFiles });
 
   function handlePaste(e: React.ClipboardEvent) {
     const items = e.clipboardData?.items;
@@ -339,23 +341,13 @@ function FeedbackSettings() {
               <button
                 type="button"
                 className="report-evidence-drop"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={formPictures.open}
               >
                 <span className="report-evidence-hint">{t("feedbackEvidenceHint")}</span>
               </button>
             )}
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={FEEDBACK_ACCEPT_ATTR}
-              multiple
-              style={{ display: "none" }}
-              onChange={(e) => {
-                if (e.target.files) addFiles(Array.from(e.target.files));
-                e.target.value = "";
-              }}
-            />
+            {formPictures.sources}
           </div>
 
           {uploadProgress && (
@@ -472,22 +464,12 @@ function FeedbackSettings() {
                   <button
                     type="button"
                     className="report-evidence-drop"
-                    onClick={() => replyFileInputRef.current?.click()}
+                    onClick={replyPictures.open}
                   >
                     <span className="report-evidence-hint">{t("feedbackEvidenceHint")}</span>
                   </button>
                 )}
-                <input
-                  ref={replyFileInputRef}
-                  type="file"
-                  accept={FEEDBACK_ACCEPT_ATTR}
-                  multiple
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    if (e.target.files) addReplyFiles(Array.from(e.target.files));
-                    e.target.value = "";
-                  }}
-                />
+                {replyPictures.sources}
               </div>
               {uploadProgress && (
                 <UploadProgress

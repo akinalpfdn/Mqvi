@@ -30,13 +30,15 @@ vi.mock("@capacitor/core", async (load) => ({
 
 const hasShotGallery = vi.hoisted(() => vi.fn(() => false));
 vi.mock("../../native/shotGallery", async (load) => ({ ...await load<typeof import("../../native/shotGallery")>(), hasShotGallery }));
+const hasVideoEdit = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../../native/videoEdit", async (load) => ({ ...await load<typeof import("../../native/videoEdit")>(), hasVideoEdit }));
 const pickNative = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/nativePicker", async (load) => ({ ...await load<typeof import("../../utils/nativePicker")>(), pickNative }));
 
 import i18n from "../../i18n";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
-import { useShotCameraStore, type ShotResult } from "../../stores/shotCameraStore";
+import { useShotCameraStore, type ShotRequest, type ShotResult } from "../../stores/shotCameraStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -57,9 +59,9 @@ const serve = (text: string) => vi.stubGlobal("fetch", vi.fn(async () => ({ ok: 
 
 let result: ShotResult | undefined;
 
-async function open(maxFiles = 10) {
+async function open(maxFiles = 10, over: Partial<ShotRequest> = {}) {
   render(<ShotScreenHost />);
-  act(() => { void useShotCameraStore.getState().open({ maxFiles, maxBytes: 1000 }).then((r) => { result = r; }); });
+  act(() => { void useShotCameraStore.getState().open({ maxFiles, maxBytes: 1000, ...over }).then((r) => { result = r; }); });
   await settle();
   await say("shotState", lens);
 }
@@ -98,7 +100,7 @@ afterEach(() => {
 
 describe("the gallery", () => {
   const gallery = async () => { fireEvent.click(screen.getByRole("button", { name: "Gallery" })); await settle(); };
-  const picked = (...names: string[]) => ({ videos: [], files: names.map((name) => ({ file: new File(["x"], name) })), skipped: [], oversized: [] });
+  const picked = (...names: string[]) => ({ media: names.map((name) => new File(["x"], name)), skipped: [], oversized: [], surplus: [] });
 
   it("should go on with what was taken and what was picked", async () => {
     await open(5);
@@ -112,7 +114,7 @@ describe("the gallery", () => {
   it("should stay open when nothing is picked, and say what could not be brought", async () => {
     await open();
     await tap();
-    pickNative.mockResolvedValueOnce({ files: [], videos: [], skipped: ["cloud.jpg"], oversized: [] });
+    pickNative.mockResolvedValueOnce({ media: [], skipped: ["cloud.jpg"], oversized: [], surplus: [] });
     await gallery();
     expect(result).toBeUndefined();
     expect(screen.getByRole("button", { name: "Next" })).toBeInTheDocument();
@@ -139,7 +141,7 @@ describe("the gallery row", () => {
 
   it("should send marked photos on with the shots, in the order they came", async () => {
     await open(5);
-    expect(gallery.open).toHaveBeenCalledWith({ box: { x: 0, y: 500, width: 390, height: 130 }, maxFiles: 5, maxBytes: 1000 });
+    expect(gallery.open).toHaveBeenCalledWith({ box: { x: 0, y: 500, width: 390, height: 130 }, maxFiles: 5, maxBytes: 1000, photosOnly: false });
     await mark("a");
     await tap();
     // Its file is still on the way.
@@ -185,7 +187,7 @@ describe("the gallery row", () => {
       for (const id of ["a", "b"]) native.listeners.get("galleryPicking")?.({ id } as never);
     });
     expect(gallery.drop.mock.calls).toEqual([[{ id: "b" }]]);
-    expect(toasts()).toEqual(["This message has no room for more files"]);
+    expect(toasts()).toEqual(["No more files fit here"]);
     await arrive("a");
     expect(shutter()).toBeDisabled();
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
@@ -260,6 +262,31 @@ describe("the gallery row", () => {
   });
 });
 
+describe("for whoever takes no videos", () => {
+  it("should take a photo with a long press as well, and never ask for the microphone", async () => {
+    await open(1, { photosOnly: true });
+    expect(screen.getByText("Tap for a photo")).toBeInTheDocument();
+    await hold();
+    await release();
+    expect(plugin.take).toHaveBeenCalledTimes(1);
+    expect([plugin.sound, plugin.record].map((fn) => fn.mock.calls.length)).toEqual([0, 0]);
+    expect(screen.getByText("No more files fit here")).toBeInTheDocument();
+  });
+
+  it("should offer no videos from the gallery, neither in the row nor behind the button", async () => {
+    hasShotGallery.mockReturnValue(true);
+    native.gallery.open.mockReset().mockResolvedValue({ shown: true, canGrow: true });
+    for (const fn of [native.gallery.close, native.gallery.place, native.gallery.show]) fn.mockReset().mockResolvedValue(undefined);
+    await open(3, { photosOnly: true });
+    hasShotGallery.mockReturnValue(false);
+    expect(native.gallery.open).toHaveBeenLastCalledWith(expect.objectContaining({ photosOnly: true }));
+    pickNative.mockResolvedValueOnce({ media: [], skipped: [], oversized: [], surplus: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    await settle();
+    expect(pickNative).toHaveBeenLastCalledWith("images", 1000, 3, false);
+  });
+});
+
 describe("shooting", () => {
   it("should not select text under a finger that holds the button: iOS knows only the prefixed name", () => {
     const screenRule = /\.shot-screen \{\s*position[^}]*\}/.exec(shotStyles)?.[0];
@@ -279,6 +306,15 @@ describe("shooting", () => {
     expect(result?.files[0].name).toMatch(/^photo-\d{8}-\d{6}\.jpg$/);
     expect(result?.system).toBe(false);
     expect(plugin.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("should record more than an encrypted message takes where the editor makes it fit", async () => {
+    hasVideoEdit.mockReturnValue(true);
+    await open(10, { maxBytes: 25 * 1024 * 1024 });
+    await hold();
+    hasVideoEdit.mockReturnValue(false);
+    expect(plugin.record).toHaveBeenCalledWith({ maxBytes: 100 * 1024 * 1024 });
+    await release();
   });
 
   it("should record while the button is held, within the size a message takes", async () => {
@@ -343,7 +379,7 @@ describe("shooting", () => {
     await open(1);
     await tap();
     expect(shutter()).toBeDisabled();
-    expect(screen.getByText("This message has no room for more files")).toBeInTheDocument();
+    expect(screen.getByText("No more files fit here")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(shutter()).toBeEnabled();
   });
@@ -436,6 +472,15 @@ describe("when there is no picture", () => {
     await say("shotState", lens);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(shutter()).toBeEnabled();
+  });
+
+  it.each(["denied", "blocked"])("should not offer the phone's camera app when access is %s: it is closed to it too", async (code) => {
+    plugin.open.mockRejectedValueOnce(Object.assign(new Error(), { code }));
+    render(<ShotScreenHost />);
+    act(() => { void useShotCameraStore.getState().open({ maxFiles: 1, maxBytes: 1 }); });
+    await settle();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use the phone's camera" })).toBeNull();
   });
 
   it("should lead to the settings when only those help, and to the phone's camera with what was taken", async () => {

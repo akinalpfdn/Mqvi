@@ -57,6 +57,15 @@ const MAX_INPUT_RATIO = 0.5; // and never taller than half the viewport
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content") === true;
 
+function CameraIcon({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+      <circle cx="12" cy="13" r="4" />
+    </svg>
+  );
+}
+
 const NOTHING_WRITTEN: MentionText = { text: "", mentions: [] };
 
 function leftAfterSend({ text, mentions }: MentionText, sent: string): MentionText {
@@ -157,7 +166,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
-  const { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handleFileRemove } =
+  const { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
     useComposerFiles(() => { dock.close(); setShowAttachSheet(false); });
 
   useEffect(() => {
@@ -417,10 +426,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     <div className="mobile-bs-actions-list">
       <button className="mobile-bs-action" onClick={() => pickFrom("camera", cameraInputRef)}>
         <span className="mobile-bs-action-icon">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-            <circle cx="12" cy="13" r="4" />
-          </svg>
+          <CameraIcon size={18} />
         </span>
         {t("attachCamera")}
       </button>
@@ -536,7 +542,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           accept="image/*,video/*"
           multiple
           style={{ display: "none" }}
-          onChange={handleFileSelect}
+          onChange={handlePictureSelect}
         />
         {/* capture opens the camera straight away. Not multiple — a shot is one file. */}
         <input
@@ -545,7 +551,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           accept="image/*"
           capture="environment"
           style={{ display: "none" }}
-          onChange={handleFileSelect}
+          onChange={handlePictureSelect}
         />
 
         {!phoneComposer && (
@@ -606,6 +612,22 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             />
           )}
         </div>
+
+        {phoneComposer && (
+          <button
+            type="button"
+            className="input-action-btn composer-camera"
+            title={t("attachCamera")}
+            aria-label={t("attachCamera")}
+            // Goes for the text and the send button, and comes back when nothing is written.
+            data-hidden={hasContent}
+            inert={hasContent}
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => pickFrom("camera", cameraInputRef)}
+          >
+            <CameraIcon />
+          </button>
+        )}
 
         <div style={{ position: "relative" }}>
           {!phoneComposer && <button

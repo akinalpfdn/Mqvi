@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { boxOf, nameOfShot, readShot, ShotCamera, shotFailure, type Ending, type Flash, type Lens, type NativeShot, type ShotFailure } from "../../native/shotCamera";
-import { discardVideo, discardVideos, isPhoneVideo, urlOfVideo, type Media, type PhoneVideo } from "../../native/videoEdit";
+import { discardVideo, discardVideos, hasVideoEdit, isPhoneVideo, urlOfVideo, type Media, type PhoneVideo } from "../../native/videoEdit";
 import type { ShotRequest } from "../../stores/shotCameraStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useVoiceStore } from "../../stores/voiceStore";
+import { MAX_FILE_SIZE } from "../../utils/constants";
 
 export type Taken = { id: number; media: Media; url: string; isVideo: boolean; /** Its mark in the phone's gallery. */ galleryId?: string };
 type Trouble = Extract<ShotFailure, "denied" | "blocked" | "failed"> | "inUse";
@@ -22,10 +23,10 @@ const FLASHES: Flash[] = ["off", "auto", "on"];
 export function useShotCamera(request: ShotRequest, picture: HTMLElement | null, arriving: number) {
   const { t } = useTranslation("chat");
   const addToast = useToastStore((s) => s.addToast);
-  const inCall = useP2PCallStore((s) => !!(s.activeCall || s._adoptCandidate));
+  const inDirectCall = useP2PCallStore((s) => !!(s.activeCall || s._adoptCandidate));
   const inVoice = useVoiceStore((s) => !!s.currentVoiceChannelId);
-  /** The call has the microphone. */
-  const photosOnly = inCall || inVoice;
+  /** It has the microphone: no videos. */
+  const inCall = inDirectCall || inVoice;
 
   const [lens, setLens] = useState<Lens | null>(null);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
@@ -144,8 +145,8 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
 
   // A call that starts takes the microphone; what was recorded until then stays.
   useEffect(() => {
-    if (photosOnly && isRecording.current) void ShotCamera.stop().catch(() => {});
-  }, [photosOnly]);
+    if (inCall && isRecording.current) void ShotCamera.stop().catch(() => {});
+  }, [inCall]);
 
   const isFull = taken.length + arriving >= request.maxFiles;
   const canShoot = !!lens && !trouble && !isFull;
@@ -165,7 +166,8 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
   /** `isHeld` tells whether the finger is still on the button when the camera is ready to record. */
   async function record(isHeld: () => boolean) {
     if (!canShoot || isRecording.current) return;
-    if (photosOnly) return addToast("info", t("shotPhotosOnly"));
+    if (request.photosOnly) return take();
+    if (inCall) return addToast("info", t("shotPhotosOnly"));
     try {
       const sound = await ShotCamera.sound();
       if (sound.state !== "granted" && !wasSilentTold.current) {
@@ -176,7 +178,8 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
       if (sound.asked || !isHeld() || !isMounted.current) return;
       isRecording.current = true;
       setRecordedMs(0);
-      await ShotCamera.record({ maxBytes: request.maxBytes });
+      // The editor makes it fit, so a small limit does not have to end it early.
+      await ShotCamera.record({ maxBytes: hasVideoEdit() ? Math.max(request.maxBytes, MAX_FILE_SIZE) : request.maxBytes });
       if (!isHeld()) stop();
     } catch (err) {
       isRecording.current = false;
@@ -232,7 +235,7 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
   }
 
   return {
-    lens, trouble, flash, zoom, tilt, taken, isTaking, recordedMs, photosOnly, isFull, canShoot,
+    lens, trouble, flash, zoom, tilt, taken, isTaking, recordedMs, inCall, isFull, canShoot,
     take, record, stop, turn, nextFlash, zoomTo, focus, addMedia, passOn, retry,
     remove: (id: number) => drop((shot) => shot.id === id),
     removeFromGallery: (galleryId: string) => drop((shot) => shot.galleryId === galleryId),

@@ -1,8 +1,8 @@
 /** Makes the files that go out of what is in the editor. */
 
-import { discardVideo, fileOfVideo, isPhoneVideo, VideoEdit, videoFailure, type PhoneVideo, type VideoFacts } from "../../native/videoEdit";
+import { discardVideo, discardVideos, fileOfVideo, isPhoneVideo, VideoEdit, videoFailure, type Media, type PhoneVideo, type VideoFacts } from "../../native/videoEdit";
 import { readShot } from "../../native/shotCamera";
-import { isUntouched, untouched, type Edit, type Size } from "../../utils/photoEdit";
+import { begin, isUntouched, untouched, type Edit, type Size } from "../../utils/photoEdit";
 import { finishPhoto, openPhoto } from "../../utils/photoFile";
 import { planVideo, type VideoPlan } from "../../utils/videoPlan";
 import { videoJob } from "../../utils/videoLayers";
@@ -105,5 +105,35 @@ export async function finishItems(items: PhotoItem[], maxBytes: number, onPart: 
     throw new NotFinished(failure === "storage" ? "shotNoRoom" : "photoFailed", err);
   } finally {
     void progress?.remove().catch(() => {});
+  }
+}
+
+/** As the editor would have it before anything is done. What cannot be worked on goes out as it is. */
+async function untouchedItem(media: Media, id: number): Promise<PhotoItem> {
+  const item: PhotoItem = { id, media, isVideo: isPhoneVideo(media) || media.type.startsWith("video/"), size: null, history: null, thumb: "" };
+  try {
+    if (!isPhoneVideo(media)) {
+      // Written anew, a GIF would stand still.
+      if (!media.type.startsWith("image/") || media.type === "image/gif") return { ...item, isClosed: true };
+      return { ...item, size: await sizeOf(media) };
+    }
+    const facts = await VideoEdit.probe({ path: media.path, frames: 1, frameEdge: 120, posterEdge: 120 });
+    const size = { width: facts.width, height: facts.height };
+    return { ...item, facts, size, history: begin(untouched(size)) };
+  } catch (err) {
+    console.error("[finishItems] a file could not be opened, it goes out as it is:", err);
+    return { ...item, isClosed: true };
+  }
+}
+
+/** For places without the editor: what everyone can open, within the limit and without the place it was taken at. */
+export async function finishMedia(media: Media[], maxBytes: number, onPart: (part: number) => void, isStopped: () => boolean): Promise<File[]> {
+  try {
+    const items: PhotoItem[] = [];
+    // One after another: a phone's photos opened together would not fit its memory.
+    for (const [id, one] of media.entries()) items.push(await untouchedItem(one, id));
+    return await finishItems(items, maxBytes, onPart, isStopped);
+  } finally {
+    discardVideos(media);
   }
 }

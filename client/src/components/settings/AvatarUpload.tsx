@@ -1,12 +1,13 @@
 /** AvatarUpload — Avatar/icon upload with crop modal (circle or square). */
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import ImageCropModal from "../shared/ImageCropModal";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import { resolveAssetUrl, MAX_AVATAR_UPLOAD_SIZE, AVATAR_OUTPUT_SIZE } from "../../utils/constants";
 import { extensionForType } from "../../utils/imageEncoding";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
+import { usePictures } from "../../hooks/usePictures";
 
 const ACCEPTED_TYPES = "image/jpeg,image/png,image/gif,image/webp";
 
@@ -31,28 +32,23 @@ function AvatarUpload({
   const { t } = useTranslation("settings");
   const [isUploading, setIsUploading] = useState(false);
   const [cropImage, setCropImage] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const notifyRejected = useFileRejectionNotice();
 
   const firstLetter = fallbackText.charAt(0).toUpperCase();
 
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const { open, sources } = usePictures({
+    label: t("avatarUpload"), accept: ACCEPTED_TYPES, maxBytes: MAX_AVATAR_UPLOAD_SIZE, onFiles: ([file]) => handlePicked(file),
+  });
+
+  function handlePicked(file: File) {
     if (file.size > MAX_AVATAR_UPLOAD_SIZE) {
       notifyRejected([file], { reason: "size", maxBytes: MAX_AVATAR_UPLOAD_SIZE });
-      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
 
     const reader = new FileReader();
     reader.onload = () => setCropImage(reader.result as string);
     reader.readAsDataURL(file);
-
-    // Reset input so the same file can be re-selected
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
   }
 
   async function handleApply(blob: Blob) {
@@ -73,7 +69,7 @@ function AvatarUpload({
       {/* Avatar / Icon + hover overlay */}
       <button
         type="button"
-        onClick={() => fileInputRef.current?.click()}
+        onClick={open}
         className="avatar-upload"
         data-tour={tour}
         disabled={isUploading}
@@ -126,14 +122,7 @@ function AvatarUpload({
         <p style={{ fontSize: 13, color: "var(--t3)", marginTop: 2 }}>{t("avatarMaxSize")}</p>
       </div>
 
-      {/* Hidden file input */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept={ACCEPTED_TYPES}
-        onChange={handleFileChange}
-        style={{ display: "none" }}
-      />
+      {sources}
 
       {cropImage && (
         <ImageCropModal

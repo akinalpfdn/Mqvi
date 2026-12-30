@@ -3,41 +3,13 @@
 
 import { Capacitor } from "@capacitor/core";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
-import type { PhoneVideo } from "../native/videoEdit";
+import { discardFile } from "../native/shotCamera";
+import type { Media } from "../native/videoEdit";
 import { isCapacitor } from "./constants";
 
-/**
- * What the composer asked for. Mirrors the three inputs it renders on web.
- *
- * "camera" deliberately keeps the web input: `capture="environment"` already hands the OS camera
- * app, and the capture is `image/*`, which the WebView decodes on its own. Native picking exists to
- * feed a native VIDEO decoder, so routing photos through it would buy nothing.
- */
-export type PickKind = "media" | "files" | "camera";
+/** What is asked for. "camera" is no picker's work: the app has its own (shotCameraStore), a browser its input. */
+export type PickKind = "images" | "media" | "files" | "camera";
 
-/**
- * A picked attachment plus the native path behind it, when there is one.
- *
- * `nativePath` is what makes native poster extraction possible later; it is absent on web and for
- * anything the platform did not give us a path for.
- */
-export type PickedAttachment = {
-  file: File;
-  nativePath?: string;
-  width?: number;
-  height?: number;
-  durationSeconds?: number;
-};
-
-/**
- * Both mobile platforms. iOS was held back while its project carried neither the picker plugin nor
- * a native poster extractor — choosing the native path there would have thrown and taken the web
- * `<input>` fallback out of reach, breaking attaching outright rather than merely leaving it
- * unaccelerated. PHASE-05 shipped both, so the gate opens.
- *
- * "camera" stays on the web input everywhere: `capture="environment"` already hands over the OS
- * camera app and produces an image the WebView decodes on its own, so there is nothing to gain.
- */
 export function supportsNativePicker(kind: PickKind = "media"): boolean {
   if (!isCapacitor() || kind === "camera") return false;
   const platform = Capacitor.getPlatform();
@@ -49,6 +21,14 @@ const nativePaths = new WeakMap<File, string>();
 
 export function nativePathOf(file: File): string | undefined {
   return nativePaths.get(file);
+}
+
+/** Nothing needs the phone's own file behind it any more. */
+export function releaseNativeFile(file: File) {
+  const path = nativePaths.get(file);
+  if (path === undefined) return;
+  nativePaths.delete(file);
+  discardFile(path);
 }
 
 // Turns a native path into a File. MEMORY: this materialises a Blob where a web File streams from
@@ -68,9 +48,7 @@ async function fileFromNativePath(path: string, name: string, mimeType: string):
     throw new Error("Picked file read back empty");
   }
   // blob.type is empty over the custom scheme, so the picker's own mime type leads.
-  const file = new File([blob], name, { type: mimeType || blob.type });
-  nativePaths.set(file, path);
-  return file;
+  return new File([blob], name, { type: mimeType || blob.type });
 }
 
 /**
@@ -85,11 +63,12 @@ function isCancellation(err: unknown): boolean {
 
 /** What the picker came back with: what it could read, what it could not, and what was too big. */
 export type PickResult = {
-  files: PickedAttachment[];
-  /** Left on the phone, when that was asked for. */
-  videos: PhoneVideo[];
+  /** In the picker's order. Videos are left on the phone when that was asked for. */
+  media: Media[];
   skipped: string[];
   oversized: { name: string }[];
+  /** Picked beyond the room there was. */
+  surplus: { name: string }[];
 };
 
 /**
@@ -99,60 +78,64 @@ export type PickResult = {
  * pulled the whole thing into the WebView — an 800MB video was fully materialised only to be
  * rejected by a 25MB cap, which is an OOM on a phone rather than a toast.
  *
- * `maxFiles` is how much room the composer has left, handed to the OS picker so it stops the
- * selection itself rather than letting someone choose fifteen photos and lose the message at submit.
+ * `maxFiles` is how much room there is left, handed to the OS picker so it stops the selection
+ * itself. Only iOS's gallery can: the plugin's other pickers know one file or any number, so what is
+ * picked beyond the room comes back as `surplus`, unread.
  */
 export async function pickNative(kind: PickKind, maxBytes: number, maxFiles: number, keepVideos = false): Promise<PickResult> {
-  if (maxFiles <= 0) return { files: [], videos: [], skipped: [], oversized: [] };
+  if (maxFiles <= 0) return { media: [], skipped: [], oversized: [], surplus: [] };
   try {
     return await runPicker(kind, maxBytes, maxFiles, keepVideos);
   } catch (err) {
-    if (isCancellation(err)) return { files: [], videos: [], skipped: [], oversized: [] };
+    if (isCancellation(err)) return { media: [], skipped: [], oversized: [], surplus: [] };
     throw err;
   }
 }
 
 async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number, keepVideos: boolean): Promise<PickResult> {
-  const result =
-    kind === "media"
-      ? await FilePicker.pickMedia({ readData: false, limit: maxFiles })
-      : await FilePicker.pickFiles({ readData: false, limit: maxFiles });
+  const stopsItself = kind !== "files" && Capacitor.getPlatform() === "ios";
+  const options = { readData: false, limit: stopsItself || maxFiles === 1 ? maxFiles : 0 };
+  const result = kind === "images" ? await FilePicker.pickImages(options)
+    : kind === "media" ? await FilePicker.pickMedia(options) : await FilePicker.pickFiles(options);
 
   // readData is off on purpose — base64ing a 100 MB video to move it across the bridge would cost
   // far more than it buys, so each file is read from its path instead.
-  const picked: PickedAttachment[] = [];
-  const videos: PhoneVideo[] = [];
+  const media: Media[] = [];
   const skipped: string[] = [];
   const oversized: { name: string }[] = [];
 
-  for (const entry of result.files) {
+  const surplus = result.files.slice(maxFiles);
+  for (const { path } of surplus) if (path) discardFile(path);
+
+  for (const entry of result.files.slice(0, maxFiles)) {
     if (!entry.path) {
       skipped.push(entry.name);
       continue;
     }
-    if (keepVideos && entry.mimeType.startsWith("video/")) {
-      videos.push({ path: entry.path, name: entry.name, size: entry.size, mimeType: entry.mimeType, from: "gallery" });
+    const isVideo = entry.mimeType.startsWith("video/");
+    if (keepVideos && isVideo) {
+      media.push({ path: entry.path, name: entry.name, size: entry.size, mimeType: entry.mimeType, from: "gallery" });
       continue;
     }
     if (entry.size > maxBytes) {
       oversized.push({ name: entry.name });
+      discardFile(entry.path);
       continue;
     }
     try {
-      picked.push({
-        file: await fileFromNativePath(entry.path, entry.name, entry.mimeType),
-        nativePath: entry.path,
-        width: entry.width,
-        height: entry.height,
-        durationSeconds: entry.duration,
-      });
+      const file = await fileFromNativePath(entry.path, entry.name, entry.mimeType);
+      media.push(file);
+      // Only a video's picture may have to come from the phone, at the send (attachmentPreview.ts).
+      if (isVideo) nativePaths.set(file, entry.path);
+      else discardFile(entry.path);
     } catch (err) {
       // One unreadable file used to reject the whole call, throwing away everything already read.
       // error, not warn: the production build strips warn (vite.config.ts marks it pure), and this
       // is the only account of a failure the user is being shown a toast about.
       console.error(`[nativePicker] skipped ${entry.name}:`, err);
       skipped.push(entry.name);
+      discardFile(entry.path);
     }
   }
-  return { files: picked, videos, skipped, oversized };
+  return { media, skipped, oversized, surplus: surplus.map(({ name }) => ({ name })) };
 }

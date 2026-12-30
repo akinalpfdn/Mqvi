@@ -17,6 +17,8 @@ vi.mock("@capacitor/core", async (load) => {
       : name === "ShotCamera" ? { discard: phone.discard } : real.registerPlugin(name)),
   };
 });
+const picker = vi.hoisted(() => ({ supportsNativePicker: vi.fn<(kind?: string) => boolean>(), pickNative: vi.fn() }));
+vi.mock("../../utils/nativePicker", async (load) => ({ ...await load<typeof import("../../utils/nativePicker")>(), ...picker }));
 const stamps = vi.hoisted(() => ({ emojiStamp: vi.fn(), stickerStamp: vi.fn() }));
 vi.mock("../../utils/photoStamps", () => stamps);
 vi.mock("../shared/EmojiPicker", () => ({ default: ({ onSelect }: { onSelect: (emoji: string) => void }) => <button onClick={() => onSelect("🎉")}>party</button> }));
@@ -71,7 +73,7 @@ async function drag(...points: [number, number][]) {
   await settle();
 }
 
-async function shoot(result: Partial<ShotResult>, over: Partial<ChatContextValue> = {}) {
+function compose(over: Partial<ChatContextValue> = {}) {
   const value = {
     mode: "channel", channelId: "ch", channelName: "general", serverId: "s", members, canSend: true, sendMessage, sendSticker: vi.fn(), sendTyping: vi.fn(),
     setReplyingTo: vi.fn(), replyingTo: null, addFilesRef: { current: null }, messages: [], ...over,
@@ -81,6 +83,9 @@ async function shoot(result: Partial<ShotResult>, over: Partial<ChatContextValue
       <MessageInput openSearch={vi.fn()} />
     </ChatCommandActionsProvider>
   </ChatContext.Provider>);
+}
+async function shoot(result: Partial<ShotResult>, over: Partial<ChatContextValue> = {}) {
+  compose(over);
   openCamera.mockResolvedValueOnce({ files: [], system: false, ...result });
   await press("Attach file");
   await press("Camera");
@@ -98,6 +103,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   sendMessage.mockReset().mockResolvedValue(true);
   openCamera.mockReset();
+  picker.supportsNativePicker.mockReset().mockReturnValue(false);
+  picker.pickNative.mockReset().mockResolvedValue({ media: [], skipped: [], oversized: [], surplus: [] });
   files.openPhoto.mockReset().mockImplementation(async () => ({ width: 400, height: 800, close: vi.fn() }));
   files.finishPhoto.mockReset().mockImplementation(async (file: File) => new File(["done"], `done-${file.name}`, { type: file.type }));
   stamps.emojiStamp.mockReset().mockReturnValue({ picture: {}, width: 100, height: 50 });
@@ -265,8 +272,8 @@ describe("a video of the phone", () => {
     await press("Send");
     expect(phone.read).toEqual(["/shots/copy.mp4"]);
     expect(sentFiles()).toEqual([["IMG_1.mp4"]]);
-    // The gallery's own file is not ours to delete.
-    expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/copy.mp4" }]]);
+    // The picker's one may be a copy too: the phone knows, and leaves the gallery's own alone.
+    expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/copy.mp4" }], [{ path: "/shots/v.mp4" }]]);
     cleanup();
     phone.probe.mockResolvedValue({ ...facts, isPlain: false });
     await shoot({ files: [film({ from: "gallery" })] });
@@ -375,7 +382,7 @@ describe("a video of the phone", () => {
     expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/1.mp4" }]]);
     await press("Close");
     await act(async () => { useConfirmStore.getState().confirm(); });
-    expect(phone.discard.mock.calls.slice(1)).toEqual([[{ path: "/shots/2.mp4" }]]);
+    expect(phone.discard.mock.calls.slice(1)).toEqual([[{ path: "/shots/2.mp4" }], [{ path: "content://3" }]]);
   });
 
   it("should send one the phone cannot open as it is", async () => {
@@ -527,5 +534,66 @@ describe("working on a photo", () => {
     await press("Done");
     const [item] = (await sentEdits())["a.jpg"].items;
     expect(item.turn).toBeCloseTo(-Math.PI / 2);
+  });
+});
+
+describe("the ways into the editor", () => {
+  const inputs = () => [...document.querySelectorAll<HTMLInputElement>(".input-box input[type=file]")];
+  const choose = async (input: HTMLInputElement, ...chosen: File[]) => {
+    fireEvent.change(input, { target: { files: chosen } });
+    await settle();
+  };
+
+  it("should open what the phone's gallery brings, and send it only from there", async () => {
+    picker.supportsNativePicker.mockImplementation((kind) => kind !== "camera");
+    picker.pickNative.mockResolvedValueOnce({ media: [photo("a.jpg"), photo("b.jpg")], skipped: [], oversized: [], surplus: [] });
+    compose();
+    await press("Attach file");
+    await press("Gallery");
+    expect(editor()).toBeInTheDocument();
+    expect(sendMessage).not.toHaveBeenCalled();
+    await press("Send");
+    expect(sentFiles()).toEqual([["done-a.jpg", "done-b.jpg"]]);
+  });
+
+  it("should leave files alone: they go to the message as they are", async () => {
+    picker.supportsNativePicker.mockReturnValue(true);
+    picker.pickNative.mockResolvedValueOnce({ media: [photo("scan.jpg")], skipped: [], oversized: [], surplus: [] });
+    compose();
+    await press("Attach file");
+    await press("Files");
+    expect(editor()).toBeNull();
+    expect(picker.pickNative).toHaveBeenLastCalledWith("files", expect.any(Number), 10, false);
+    await press("Send");
+    expect(sentFiles()).toEqual([["scan.jpg"]]);
+  });
+
+  it("should open what a browser's gallery and the phone's own camera app bring", async () => {
+    compose();
+    const [file, media, camera] = inputs();
+    expect(camera).toHaveAttribute("capture");
+    for (const input of [media, camera]) {
+      await choose(input, photo("a.jpg"));
+      expect(editor()).toBeInTheDocument();
+      await press("Close");
+      await act(async () => { useConfirmStore.getState().confirm(); });
+      expect(editor()).toBeNull();
+    }
+    await choose(file, photo("b.jpg"));
+    expect(editor()).toBeNull();
+  });
+
+  it("should open the camera from the phone's composer, where the button makes room for the text", async () => {
+    useUIStore.setState({ singleConversation: true });
+    compose();
+    const camera = () => document.querySelector<HTMLButtonElement>(".composer-camera")!;
+    expect(camera()).toHaveAttribute("data-hidden", "false");
+    openCamera.mockResolvedValueOnce({ files: [photo("a.jpg")], system: false });
+    fireEvent.click(camera());
+    await settle();
+    expect(editor()).toBeInTheDocument();
+    fireEvent.change(caption(), { target: { value: "hi" } });
+    expect(camera()).toHaveAttribute("data-hidden", "true");
+    expect(camera()).toHaveAttribute("inert");
   });
 });

@@ -22,8 +22,9 @@ import androidx.annotation.RequiresExtension
  */
 @SuppressLint("ViewConstructor")
 @RequiresExtension(extension = Build.VERSION_CODES.UPSIDE_DOWN_CAKE, version = 15)
-internal class GalleryPanel(activity: Activity, private val most: Int, private val events: Gallery.Events) :
-    FrameLayout(activity), Gallery, EmbeddedPhotoPickerClient {
+internal class GalleryPanel(
+    activity: Activity, private val most: Int, private val photosOnly: Boolean, private val events: Gallery.Events,
+) : FrameLayout(activity), Gallery, EmbeddedPhotoPickerClient {
     private companion object {
         const val PULL_DP = 24
     }
@@ -107,7 +108,7 @@ internal class GalleryPanel(activity: Activity, private val most: Int, private v
             @Suppress("DEPRECATION") // its successor needs API 35
             val token = checkNotNull(surface.hostToken) { "the surface has no window" }
             val look = EmbeddedPhotoPickerFeatureInfo.Builder()
-                .setMimeTypes(listOf("image/*", "video/*"))
+                .setMimeTypes(if (photosOnly) listOf("image/*") else listOf("image/*", "video/*"))
                 .setMaxSelectionLimit(most)
                 .setThemeNightMode(Configuration.UI_MODE_NIGHT_YES)
                 .also(::letScroll)

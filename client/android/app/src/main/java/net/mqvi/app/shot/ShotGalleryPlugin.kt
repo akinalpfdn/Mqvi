@@ -50,7 +50,7 @@ internal class ShotGalleryPlugin : Plugin(), GalleryPicks.Listener<ShotGalleryPl
         })
     }
 
-    /** { box, maxFiles, maxBytes }. { shown: false } on a phone that has no such panel. */
+    /** { box, maxFiles, maxBytes, photosOnly }. { shown: false } on a phone that has no such panel. */
     @PluginMethod
     fun open(call: PluginCall) {
         val box = PageBox.of(call, activity) ?: return call.reject("box is required")
@@ -59,7 +59,7 @@ internal class ShotGalleryPlugin : Plugin(), GalleryPicks.Listener<ShotGalleryPl
         scope.launch {
             hide()
             maxBytes = limit
-            val next = Gallery.create(activity, maxFiles, events) ?: return@launch call.resolve(JSObject().put("shown", false))
+            val next = Gallery.create(activity, maxFiles, call.getBoolean("photosOnly") == true, events) ?: return@launch call.resolve(JSObject().put("shown", false))
             panel = next
             (bridge.webView.parent as ViewGroup).addView(next.view, FrameLayout.LayoutParams(0, 0))
             place(next.view, box)

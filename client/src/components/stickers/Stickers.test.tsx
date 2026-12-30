@@ -796,7 +796,7 @@ describe("on a phone", () => {
     });
     for (const source of ["Gallery", "Camera"]) {
       fireEvent.click(within(sheet).getByRole("button", { name: "Add pictures" }));
-      fireEvent.click(screen.getByRole("button", { name: source }));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Add pictures" })).getByRole("button", { name: source }));
     }
     click.mockRestore();
     expect(opened).toEqual([null, "environment"]);

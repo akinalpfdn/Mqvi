@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
+import { usePictures } from "../../hooks/usePictures";
 import { useAuthStore } from "../../stores/authStore";
 import { selectThemeScheme, useSettingsStore } from "../../stores/settingsStore";
 import { useWallpaperStore } from "../../stores/wallpaperStore";
@@ -42,7 +43,6 @@ function WallpaperSettings() {
   const saving = useWallpaperStore((s) => s.busy);
   const apply = useWallpaperStore((s) => s.apply);
   const notifyRejected = useFileRejectionNotice();
-  const fileInput = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<{ file: File; url: string } | null>(null);
   const [edits, setDraft] = useState<WallpaperEffects | null>(null);
   const draft = edits ?? saved;
@@ -62,10 +62,13 @@ function WallpaperSettings() {
     };
   }, [pending, setPreview]);
 
-  function selectFile(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || saving) return;
+  const { open, sources } = usePictures({
+    label: t(path ? "wallpaperChange" : "wallpaperChoose"), accept: "image/jpeg,image/png,image/webp", maxBytes: MAX_AVATAR_UPLOAD_SIZE,
+    onFiles: ([file]) => selectFile(file),
+  });
+
+  function selectFile(file: File) {
+    if (saving) return;
     if (file.size > MAX_AVATAR_UPLOAD_SIZE) {
       notifyRejected([file], { reason: "size", maxBytes: MAX_AVATAR_UPLOAD_SIZE });
       return;
@@ -125,7 +128,7 @@ function WallpaperSettings() {
               </>
             ) : (
               <>
-                <button type="button" className="settings-btn" disabled={saving} onClick={() => fileInput.current?.click()}>
+                <button type="button" className="settings-btn" disabled={saving} onClick={open}>
                   {path ? t("wallpaperChange") : t("wallpaperChoose")}
                 </button>
                 {path && (
@@ -141,7 +144,7 @@ function WallpaperSettings() {
               </button>
             )}
           </div>
-          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={selectFile} />
+          {sources}
         </div>
       )}
     </section>

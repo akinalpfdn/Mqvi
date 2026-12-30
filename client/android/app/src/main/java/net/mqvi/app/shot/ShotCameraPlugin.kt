@@ -3,6 +3,7 @@ package net.mqvi.app.shot
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.Settings
 import android.webkit.WebView
 import com.getcapacitor.JSObject
@@ -30,6 +31,10 @@ import java.io.File
     Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
 ])
 internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.Events {
+    private companion object {
+        val SYSTEM_SHOT = Regex("JPEG_\\d{8}_\\d{6}_\\d+\\.jpg")
+    }
+
     // Never cancelled: a screen that goes away still has its camera to free and the call's to give back.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var device: CameraXDevice
@@ -46,6 +51,9 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
         }, this)
         // Left by an app that was killed: no page knows them any more.
         folder.listFiles()?.forEach { it.delete() }
+        // Where Capacitor puts what the phone's own camera app took for a page (BridgeWebChromeClient), and leaves it.
+        activity.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.listFiles { file -> SYSTEM_SHOT.matches(file.name) }
+            ?.forEach { it.delete() }
         bridge.addWebViewListener(object : WebViewListener() {
             // The page that asked for the camera is gone.
             override fun onPageStarted(webView: WebView) = dismiss()

@@ -3,7 +3,7 @@
 
 import { registerPlugin } from "@capacitor/core";
 import { createAttachmentPreview, type GeneratedThumbnail } from "./imageEncoding";
-import { nativePathOf, supportsNativePicker } from "./nativePicker";
+import { nativePathOf, releaseNativeFile, supportsNativePicker } from "./nativePicker";
 
 type MediaPosterPlugin = {
   extractPoster(options: { path: string; atSeconds?: number }): Promise<{
@@ -46,11 +46,24 @@ async function nativePoster(file: File): Promise<GeneratedThumbnail | null> {
   }
 }
 
+const posters = new WeakMap<File, GeneratedThumbnail>();
+
 export async function buildAttachmentPreview(
   file: File,
   signal?: AbortSignal
 ): Promise<GeneratedThumbnail | null> {
+  // A send that is tried again finds the phone's own file gone, but not its picture.
+  const known = posters.get(file);
+  if (known) return known;
   const browserPreview = await createAttachmentPreview(file, signal);
-  if (browserPreview) return browserPreview;
-  return nativePoster(file);
+  if (browserPreview) {
+    releaseNativeFile(file);
+    return browserPreview;
+  }
+  const poster = await nativePoster(file);
+  if (poster) {
+    posters.set(file, poster);
+    releaseNativeFile(file);
+  }
+  return poster;
 }
