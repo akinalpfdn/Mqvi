@@ -199,6 +199,8 @@ export type NativeCameraState = {
   ratios?: Record<string, number>;
   muted: string[];
   reconnecting: boolean;
+  /** Lent to the photo screen: on for the user, and seen again when it comes back. Missing from older apps. */
+  paused?: boolean;
 };
 
 type AudioRouteKind = "automatic" | "bluetooth" | "wired" | "earpiece" | "speaker" | "other";

@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
+import net.mqvi.app.shot.ShotCameraPlugin;
 import net.mqvi.app.voice.NativeVoicePlugin;
 import java.util.List;
 import java.util.Locale;
@@ -48,6 +49,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SubjectCutterPlugin.class);
         registerPlugin(StickerFinderPlugin.class);
         registerPlugin(KeyboardPicturePlugin.class);
+        registerPlugin(ShotCameraPlugin.class);
         registerPlugin(RememberedLoginPlugin.class);
         registerPlugin(PasswordManagerPlugin.class);
         super.onCreate(savedInstanceState);

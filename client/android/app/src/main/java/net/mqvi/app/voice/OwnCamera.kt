@@ -14,6 +14,8 @@ import kotlinx.coroutines.sync.withLock
  * the room lists as published is asked only to take something back: that list is briefly empty
  * while a room reconnects or closes.
  *
+ * The app's own photo screen borrows the camera: nothing is captured while it is lent, and the wishes wait.
+ *
  * This class frees what it made, once. Main thread only.
  */
 internal class OwnCamera<T : Any>(
@@ -22,6 +24,7 @@ internal class OwnCamera<T : Any>(
     private val show: (T?) -> Unit,
     /** An open preview lost its picture without anybody asking for one just now. */
     private val previewLost: () -> Unit,
+    private var lent: Boolean = false,
 ) {
     interface Device<T> {
         /** A capture that runs, not published. */
@@ -44,6 +47,9 @@ internal class OwnCamera<T : Any>(
     private var onAir = false
     private var previewing = false
     private var left = false
+
+    /** Others see this camera again once it is back. */
+    val isPaused get() = lent && onAir
 
     private var track: T? = null
     private var published = false
@@ -89,6 +95,20 @@ internal class OwnCamera<T : Any>(
         scope.async { settle() }
     }
 
+    /** Returns when the camera is free for somebody else. */
+    suspend fun lend() {
+        lent = true
+        settle()
+    }
+
+    /** Throws when others were to see the camera and it does not open any more. */
+    suspend fun takeBack() {
+        lent = false
+        airError = null
+        settle()
+        airError?.let { throw it }
+    }
+
     /** Only while others can see it. */
     fun flip() {
         val held = checkNotNull(track.takeIf { onAir && published })
@@ -120,9 +140,9 @@ internal class OwnCamera<T : Any>(
         val held = track
         when {
             left -> return false
-            held == null && (onAir || previewing) -> open()
+            held == null && !lent && (onAir || previewing) -> open()
             held == null -> return false
-            !onAir && !previewing -> release()
+            lent || (!onAir && !previewing) -> release()
             !onAir && (published || device.isPublished(held)) -> {
                 published = false
                 device.unpublish(held)

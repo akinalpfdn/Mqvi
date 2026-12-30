@@ -34,20 +34,26 @@ internal class RoomCameras(
         val cameras: List<String>,
         val muted: List<String>,
         val reconnecting: Boolean,
-    )
+        /** Lent to the photo screen: others see the camera again when it comes back. */
+        val paused: Boolean = false,
+    ) {
+        /** Whether the camera belongs on the air, now or once it is back: what a new room has to go on with. */
+        val isSending get() = paused || localId in cameras
+    }
 
     private var room: Room? = null
     private var generation = 0
     private var hidden = emptySet<String>()
     private val feeds = mutableMapOf<String, VideoTrack>()
     private var own: OwnCamera<LocalVideoTrack>? = null
+    private var lent = false
     var state: State? = null
         private set
 
     fun attach(next: Room) {
         generation++
         room = next
-        own = OwnCamera(scope, Device(next), listener::onPreviewVideo, listener::onPreviewFailed)
+        own = OwnCamera(scope, Device(next), listener::onPreviewVideo, listener::onPreviewFailed, lent)
     }
 
     fun restorePosition(useFront: Boolean) {
@@ -95,6 +101,25 @@ internal class RoomCameras(
 
     fun closePreview() {
         own?.closePreview()
+    }
+
+    /**
+     * The app's photo screen takes the camera, from this room and from any joined meanwhile. Returns when it is free.
+     */
+    suspend fun lend() {
+        lent = true
+        own?.lend()
+        room?.let { refresh(it) }
+    }
+
+    /** Throws when the camera does not come back to a call that had it. */
+    suspend fun takeBack() {
+        lent = false
+        try {
+            own?.takeBack()
+        } finally {
+            room?.let { refresh(it) }
+        }
     }
 
     /** The app makes every camera track here: one the SDK made would know nothing about the chosen background. */
@@ -198,7 +223,8 @@ internal class RoomCameras(
         for ((id, track) in visible) if (feeds[id] !== track) listener.onCameraVideo(id, track)
         feeds.clear()
         feeds.putAll(visible)
-        val next = State(generation, localId, permitted, own?.front != false, cameras, muted, current.state == Room.State.RECONNECTING)
+        val next = State(generation, localId, permitted, own?.front != false, cameras, muted, current.state == Room.State.RECONNECTING,
+            own?.isPaused == true)
         if (next != state) {
             state = next
             listener.onCameraState(next)

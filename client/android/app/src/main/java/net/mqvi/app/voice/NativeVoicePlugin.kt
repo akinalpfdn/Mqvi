@@ -561,7 +561,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             call.resolve(JSObject().put("callId", dm.callId).put("instanceId", dm.instance).put("groupId", dm.groupId)
                 .put("isCaller", dm.caller).put("state", "connected").put("micEnabled", engine.micEnabled)
                 .put("deafened", engine.deafened).put("volume", 100).put("inCallKit", false)
-                .put("videoEnabled", state != null && state.localId in state.cameras)
+                .put("videoEnabled", state?.isSending == true)
                 .put("remoteVideo", state != null && state.cameras.any { it != state.localId })
                 .put("facing", if (state?.front == false) "back" else "front"))
         }
@@ -625,7 +625,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             .put("ratios", JSONObject(cameraSurface.sizes.mapValues { (_, size) ->
                 size.first.toDouble() / size.second
             }))
-            .put("reconnecting", state.reconnecting)
+            .put("reconnecting", state.reconnecting).put("paused", state.paused)
 
     override fun onMediaReport(event: String) {
         if (host.page === this) notifyListeners("nativeMediaReport", JSObject().put("event", event))

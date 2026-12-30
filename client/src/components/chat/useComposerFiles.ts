@@ -7,6 +7,8 @@ import { useDMStore } from "../../stores/dmStore";
 import { validateFiles } from "../../utils/fileValidation";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { useServerStore, selectServerE2EE } from "../../stores/serverStore";
+import { hasShotCamera } from "../../native/shotCamera";
+import { useShotCameraStore } from "../../stores/shotCameraStore";
 import { pickNative, supportsNativePicker, type PickKind } from "../../utils/nativePicker";
 
 export function useComposerFiles(closePicker: () => void) {
@@ -69,6 +71,16 @@ export function useComposerFiles(closePicker: () => void) {
   // a path it can open; everywhere else keeps the input elements above.
   function pickFrom(kind: PickKind, ref: React.RefObject<HTMLInputElement | null>) {
     closePicker();
+    if (kind === "camera" && hasShotCamera()) {
+      const maxFiles = MAX_ATTACHMENTS_PER_MESSAGE - files.length;
+      if (maxFiles <= 0) return addToast("info", t("shotFull"));
+      void useShotCameraStore.getState().open({ maxFiles, maxBytes: attachmentLimit }).then((shot) => {
+        if (shot.files.length > 0) acceptFiles(shot.files);
+        // The app's own camera does not open: the phone's, as before.
+        if (shot.system) ref.current?.click();
+      });
+      return;
+    }
     if (!supportsNativePicker(kind)) {
       ref.current?.click();
       return;

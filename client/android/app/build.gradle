@@ -53,6 +53,11 @@ dependencies {
     implementation 'io.livekit:livekit-android:2.32.0'
     // Runs the small on-device model behind camera backgrounds (camera/PersonSegmenter.kt).
     implementation 'com.google.ai.edge.litert:litert:1.4.2'
+    // The photo screen's camera (shot/CameraXDevice.kt).
+    implementation "androidx.camera:camera-camera2:$cameraxVersion"
+    implementation "androidx.camera:camera-lifecycle:$cameraxVersion"
+    implementation "androidx.camera:camera-video:$cameraxVersion"
+    implementation "androidx.camera:camera-view:$cameraxVersion"
     // Clears the background of a sticker picture (SubjectCutterPlugin.kt). The model comes from Play services.
     implementation 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1'
     // LiveKit's public API exposes protobuf enums (Encryption.Type); the runtime copy comes with LiveKit.

@@ -1,0 +1,315 @@
+/** The app's own camera screen: what a press does, what comes back, and what is in the way. */
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const native = vi.hoisted(() => {
+  const listeners = new Map<string, (event: never) => void>();
+  return {
+    listeners,
+    plugin: {
+      open: vi.fn(), close: vi.fn(), place: vi.fn(), turn: vi.fn(), take: vi.fn(), sound: vi.fn(), record: vi.fn(), stop: vi.fn(),
+      setFlash: vi.fn(), setZoom: vi.fn(), focus: vi.fn(), discard: vi.fn(), openSettings: vi.fn(),
+      addListener: vi.fn(async (name: string, handler: (event: never) => void) => {
+        listeners.set(name, handler);
+        return { remove: async () => { if (listeners.get(name) === handler) listeners.delete(name); } };
+      }),
+    },
+  };
+});
+vi.mock("@capacitor/core", async (load) => ({
+  ...await load<typeof import("@capacitor/core")>(),
+  registerPlugin: () => native.plugin,
+}));
+
+import i18n from "../../i18n";
+import { useConfirmStore } from "../../stores/confirmStore";
+import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useShotCameraStore, type ShotResult } from "../../stores/shotCameraStore";
+import { useToastStore } from "../../stores/toastStore";
+import { useVoiceStore } from "../../stores/voiceStore";
+import { handleBack } from "../../utils/backStack";
+import ShotScreenHost from "./ShotScreen";
+
+const { plugin } = native;
+const lens = { state: "ready", front: false, canTurn: true, hasFlash: true, minZoom: 0.5, maxZoom: 8 };
+const say = (name: string, event: unknown) => act(async () => { native.listeners.get(name)?.(event as never); });
+const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
+const toasts = () => useToastStore.getState().toasts.map((t) => t.message);
+const shutter = () => screen.getByRole("button", { name: /Take a photo|Stop recording/ });
+const shot = (n: number, over = {}) => ({ path: `/cache/shots/${n}.jpg`, size: 3, width: 9, height: 16, mimeType: "image/jpeg", ...over });
+
+/** The file behind a shot's path. A page Blob: the test runner's own fetch makes another kind. */
+const serve = (text: string) => vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob([text]) })));
+
+let result: ShotResult | undefined;
+
+async function open(maxFiles = 10) {
+  render(<ShotScreenHost />);
+  act(() => { void useShotCameraStore.getState().open({ maxFiles, maxBytes: 1000 }).then((r) => { result = r; }); });
+  await settle();
+  await say("shotState", lens);
+}
+async function tap() {
+  fireEvent.pointerDown(shutter(), { pointerId: 1, button: 0 });
+  fireEvent.pointerUp(shutter(), { pointerId: 1 });
+  await settle();
+}
+async function hold() {
+  fireEvent.pointerDown(shutter(), { pointerId: 1, button: 0, clientY: 500 });
+  await act(() => vi.advanceTimersByTimeAsync(300));
+}
+const release = async () => { fireEvent.pointerUp(shutter(), { pointerId: 1 }); await settle(); };
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  await i18n.changeLanguage("en");
+  native.listeners.clear();
+  for (const fn of Object.values(plugin)) if (fn !== plugin.addListener) fn.mockReset().mockResolvedValue(undefined);
+  plugin.close.mockResolvedValue({ callCamera: true });
+  plugin.sound.mockResolvedValue({ state: "granted", asked: false });
+  let n = 0;
+  plugin.take.mockImplementation(async () => shot(n++));
+  serve("abc");
+  URL.createObjectURL = vi.fn(() => "blob:shot");
+  URL.revokeObjectURL = vi.fn();
+  result = undefined;
+  useToastStore.setState({ toasts: [] });
+  useP2PCallStore.setState({ activeCall: null, _adoptCandidate: null });
+  useVoiceStore.setState({ currentVoiceChannelId: null });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("shooting", () => {
+  it("should take a photo with a tap, bring it into the page and clear its file off the phone", async () => {
+    await open();
+    await tap();
+    expect(plugin.take).toHaveBeenCalledTimes(1);
+    expect(plugin.record).not.toHaveBeenCalled();
+    expect(plugin.discard).toHaveBeenCalledWith({ path: "/cache/shots/0.jpg" });
+    await tap();
+    fireEvent.click(screen.getByRole("button", { name: "Add (2)" }));
+    await settle();
+    expect(result?.files.map((f) => [f.type, f.size])).toEqual([["image/jpeg", 3], ["image/jpeg", 3]]);
+    expect(result?.files[0].name).toMatch(/^photo-\d{8}-\d{6}\.jpg$/);
+    expect(result?.system).toBe(false);
+    expect(plugin.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("should record while the button is held, within the size a message takes", async () => {
+    await open();
+    await hold();
+    expect(plugin.record).toHaveBeenCalledWith({ maxBytes: 1000 });
+    await say("shotTime", { ms: 61_000 });
+    expect(screen.getByRole("timer")).toHaveTextContent("1:01");
+    expect(plugin.stop).not.toHaveBeenCalled();
+    await release();
+    expect(plugin.stop).toHaveBeenCalledTimes(1);
+    expect(plugin.take).not.toHaveBeenCalled();
+    await say("shotRecorded", { shot: shot(9, { path: "/cache/shots/9.mp4", mimeType: "video/mp4", durationMs: 61_000 }), ending: "asked" });
+    await settle();
+    expect(screen.queryByRole("timer")).toBeNull();
+    expect(screen.getByRole("listitem").querySelector("video")).toBeTruthy();
+    expect(toasts()).toEqual([]);
+  });
+
+  it("should keep a video that the size limit ended, and say so", async () => {
+    await open();
+    await hold();
+    await say("shotRecorded", { shot: shot(9, { mimeType: "video/mp4", durationMs: 10 }), ending: "size" });
+    await settle();
+    await release();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(toasts()).toEqual(["The size limit was reached. The video is kept up to here."]);
+    expect(plugin.take).not.toHaveBeenCalled();
+  });
+
+  it("should not record when the finger left before the camera was ready to, or for the phone's question", async () => {
+    await open();
+    let answer!: (value: unknown) => void;
+    plugin.sound.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await hold();
+    await release();
+    await act(async () => answer({ state: "granted", asked: true }));
+    expect(plugin.record).not.toHaveBeenCalled();
+
+    plugin.sound.mockResolvedValue({ state: "granted", asked: false });
+    let started!: () => void;
+    plugin.record.mockReturnValue(new Promise<void>((resolve) => { started = resolve; }));
+    await hold();
+    await release();
+    await act(async () => started());
+    expect(plugin.stop).toHaveBeenCalled();
+  });
+
+  it("should record without sound when the microphone was refused, and say so once", async () => {
+    await open();
+    plugin.sound.mockResolvedValue({ state: "blocked", asked: false });
+    for (let i = 0; i < 2; i++) {
+      await hold();
+      await release();
+      await say("shotRecorded", { ending: "failed" });
+    }
+    expect(plugin.record).toHaveBeenCalledTimes(2);
+    expect(toasts().filter((m) => m.includes("no sound"))).toHaveLength(1);
+  });
+
+  it("should stop taking when the message is full", async () => {
+    await open(1);
+    await tap();
+    expect(shutter()).toBeDisabled();
+    expect(screen.getByText("This message has no room for more files")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(shutter()).toBeEnabled();
+  });
+
+  it("should not lose a photo quietly when it cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    serve("a");
+    await open();
+    await tap();
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(toasts()).toEqual(["The photo could not be taken. Please try again."]);
+    expect(plugin.discard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("during a call", () => {
+  it("should take photos only, and say why", async () => {
+    useVoiceStore.setState({ currentVoiceChannelId: "c" });
+    await open();
+    expect(screen.getByText("During a call you can only take photos")).toBeInTheDocument();
+    await hold();
+    await release();
+    expect(plugin.sound).not.toHaveBeenCalled();
+    expect(plugin.record).not.toHaveBeenCalled();
+    await tap();
+    expect(plugin.take).toHaveBeenCalledTimes(1);
+  });
+
+  it("should end a recording when a call starts", async () => {
+    await open();
+    await hold();
+    act(() => useVoiceStore.setState({ currentVoiceChannelId: "c" }));
+    expect(plugin.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("should say when the call did not get its camera back", async () => {
+    plugin.close.mockResolvedValue({ callCamera: false });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await settle();
+    expect(toasts()).toEqual(["Could not change the camera state."]);
+  });
+});
+
+describe("leaving", () => {
+  it("should ask before what was taken is gone, also for the phone's back", async () => {
+    await open();
+    await tap();
+    act(() => { handleBack(); });
+    await settle();
+    expect(useConfirmStore.getState().options?.message).toBe("Delete what you took?");
+    act(() => useConfirmStore.getState().cancel());
+    await settle();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    act(() => { handleBack(); });
+    await settle();
+    act(() => useConfirmStore.getState().confirm());
+    await settle();
+    expect(result).toEqual({ files: [], system: false });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("should show the page again and free the camera, however it goes", async () => {
+    const view = render(<ShotScreenHost />);
+    act(() => { void useShotCameraStore.getState().open({ maxFiles: 1, maxBytes: 1 }).then((r) => { result = r; }); });
+    await settle();
+    expect(document.documentElement).toHaveClass("shot-open");
+    view.unmount();
+    await settle();
+    expect(document.documentElement).not.toHaveClass("shot-open");
+    expect(plugin.close).toHaveBeenCalledTimes(1);
+    expect(native.listeners.size).toBe(0);
+    expect(result).toEqual({ files: [], system: false });
+  });
+});
+
+describe("when there is no picture", () => {
+  it.each([
+    ["denied", "Taking photos and videos needs access to the camera.", "Allow"],
+    ["failed", "The camera could not be opened.", "Try again"],
+  ])("should offer another try after %s", async (code, text, button) => {
+    plugin.open.mockRejectedValueOnce(Object.assign(new Error(), { code }));
+    render(<ShotScreenHost />);
+    act(() => { void useShotCameraStore.getState().open({ maxFiles: 1, maxBytes: 1 }); });
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent(text);
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await settle();
+    expect(plugin.open).toHaveBeenCalledTimes(2);
+    await say("shotState", lens);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(shutter()).toBeEnabled();
+  });
+
+  it("should lead to the settings when only those help, and to the phone's camera with what was taken", async () => {
+    await open();
+    await tap();
+    await say("shotState", { state: "blocked" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Another app is using the camera.");
+    await say("shotState", { state: "free" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await say("shotState", { state: "failed" });
+    fireEvent.click(screen.getByRole("button", { name: "Use the phone's camera" }));
+    await settle();
+    expect(result?.system).toBe(true);
+    expect(result?.files).toHaveLength(1);
+  });
+});
+
+describe("the picture", () => {
+  it("should zoom within what the camera can, with two fingers and by sliding up from the button", async () => {
+    await open();
+    const picture = document.querySelector(".shot-picture")!;
+    const fingers = (gap: number) => ({ touches: [{ clientX: 0, clientY: 0 }, { clientX: gap, clientY: 0 }] });
+    fireEvent.touchStart(picture, fingers(100));
+    fireEvent.touchMove(picture, fingers(200));
+    expect(plugin.setZoom).toHaveBeenLastCalledWith({ ratio: 2 });
+    fireEvent.touchMove(picture, fingers(5000));
+    expect(plugin.setZoom).toHaveBeenLastCalledWith({ ratio: 8 });
+    fireEvent.touchMove(picture, fingers(1));
+    expect(plugin.setZoom).toHaveBeenLastCalledWith({ ratio: 0.5 });
+    fireEvent.touchEnd(picture, { touches: [] });
+    expect(plugin.focus).not.toHaveBeenCalled();
+
+    await hold();
+    fireEvent.pointerMove(shutter(), { pointerId: 1, clientY: 100 });
+    expect(plugin.setZoom.mock.lastCall?.[0].ratio).toBeCloseTo(8);
+  });
+
+  it("should focus where it is tapped, not where it is dragged", async () => {
+    await open();
+    const picture = document.querySelector(".shot-picture")!;
+    fireEvent.touchStart(picture, { touches: [{ clientX: 40, clientY: 50 }] });
+    fireEvent.touchMove(picture, { touches: [{ clientX: 90, clientY: 50 }] });
+    fireEvent.touchEnd(picture, { touches: [] });
+    expect(plugin.focus).not.toHaveBeenCalled();
+    fireEvent.touchStart(picture, { touches: [{ clientX: 40, clientY: 50 }] });
+    fireEvent.touchEnd(picture, { touches: [] });
+    expect(plugin.focus).toHaveBeenCalledWith({ x: 40, y: 50 });
+  });
+
+  it("should go through the flash and turn the camera", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Flash off" }));
+    fireEvent.click(screen.getByRole("button", { name: "Flash automatic" }));
+    expect(plugin.setFlash.mock.calls.map(([o]) => o.mode)).toEqual(["auto", "on"]);
+    fireEvent.click(screen.getByRole("button", { name: "Turn the camera" }));
+    expect(plugin.turn).toHaveBeenCalledWith({ front: true });
+    await say("shotState", { ...lens, front: true, canTurn: true, hasFlash: false });
+    expect(screen.queryByRole("button", { name: /Flash/ })).toBeNull();
+  });
+});

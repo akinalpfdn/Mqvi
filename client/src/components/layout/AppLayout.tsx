@@ -23,6 +23,7 @@ import Sidebar from "./Sidebar";
 import DownloadPromptModal from "../shared/DownloadPromptModal";
 import { CallAccessPrompt } from "../p2p/CallAccessPrompt";
 import GuideBootstrap from "../guide/GuideBootstrap";
+import ShotScreenHost from "../camera/ShotScreen";
 import GuideSpotlight from "../guide/GuideSpotlight";
 import SettingsModal from "../settings/SettingsModal";
 import VoiceProvider from "../voice/VoiceProvider";
@@ -281,6 +282,7 @@ function AppLayout() {
 
       {/* P2P incoming call overlay */}
       <IncomingCallOverlay />
+      <ShotScreenHost />
       {callAccessReady && <CallAccessPrompt />}
 
 

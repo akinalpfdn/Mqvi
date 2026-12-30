@@ -405,7 +405,7 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     private fun recoverRoom(dm: Owner, key: String, camera: RoomCameras.State?) {
         recovery?.cancel()
         heartbeat(dm, null)
-        val video = camera != null && camera.localId in camera.cameras
+        val video = camera?.isSending == true
         startingCamera = video
         VoiceCallService.refresh()
         val action = if (dm.groupId != null) "group-rejoin" else "rejoin"
