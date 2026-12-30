@@ -557,3 +557,26 @@ it("says a friend request from the chat list was sent only when it was", async (
   await ask();
   expect(toasts()).toEqual(["success"]);
 });
+
+it("shows the friends who are talking on the right while the friends are listed on the left", () => {
+  useUIStore.getState().openTab("c", "text", "General");
+  const workspace = useUIStore.getState().panels;
+  const left = mount();
+  render(<MemberList />);
+  const right = () => screen.getByRole("heading", { level: 3 }).textContent;
+  fireEvent.click(tab("Servers"));
+  expect(right()).toBe("Members");
+  fireEvent.click(tab("Friends"));
+  expect(right()).toBe("Active Now");
+  expect(useUIStore.getState().panels).toBe(workspace);
+  // Closed, the left side lists nobody.
+  act(() => useSidebarStore.setState({ isExpanded: false }));
+  expect(right()).toBe("Members");
+  act(() => useSidebarStore.setState({ isExpanded: true }));
+  expect(right()).toBe("Active Now");
+  fireEvent.click(tab("Chats"));
+  expect(right()).toBe("Members");
+  fireEvent.click(tab("Friends"));
+  left.unmount();
+  expect(right()).toBe("Members");
+});

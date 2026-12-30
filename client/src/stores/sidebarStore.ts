@@ -70,6 +70,8 @@ type SidebarState = {
    * watching must not come back, or open on another device, with the list closed.
    */
   isFocusCollapsed: boolean;
+  /** The desktop sidebar is open on its friends tab. Said by the sidebar, never persisted here. */
+  showsFriends: boolean;
   /** Section expand/collapse states. Missing key = expanded (true). */
   expandedSections: Record<string, boolean>;
 
@@ -95,6 +97,7 @@ const initial = loadPersistedSidebar();
 export const useSidebarStore = create<SidebarState>((set, get) => ({
   isExpanded: initial.isExpanded,
   isFocusCollapsed: false,
+  showsFriends: false,
   expandedSections: initial.expandedSections,
 
   toggleSidebar: () => {
