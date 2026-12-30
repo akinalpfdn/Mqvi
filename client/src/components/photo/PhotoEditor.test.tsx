@@ -5,6 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../native/shotCamera", async (load) => ({ ...await load<typeof import("../../native/shotCamera")>(), hasShotCamera: () => true }));
 const files = vi.hoisted(() => ({ openPhoto: vi.fn(), finishPhoto: vi.fn() }));
 vi.mock("../../utils/photoFile", () => files);
+const phone = vi.hoisted(() => ({
+  probe: vi.fn(), render: vi.fn(), copy: vi.fn(), cancel: vi.fn(), discard: vi.fn(), progress: undefined as undefined | ((event: { part: number }) => void), read: [] as string[],
+}));
+vi.mock("@capacitor/core", async (load) => {
+  const real = await load<typeof import("@capacitor/core")>();
+  return {
+    ...real,
+    registerPlugin: (name: string) => (name === "VideoEdit"
+      ? { ...phone, addListener: async (_: string, tell: typeof phone.progress) => { phone.progress = tell; return { remove: async () => {} }; } }
+      : name === "ShotCamera" ? { discard: phone.discard } : real.registerPlugin(name)),
+  };
+});
 const stamps = vi.hoisted(() => ({ emojiStamp: vi.fn(), stickerStamp: vi.fn() }));
 vi.mock("../../utils/photoStamps", () => stamps);
 vi.mock("../shared/EmojiPicker", () => ({ default: ({ onSelect }: { onSelect: (emoji: string) => void }) => <button onClick={() => onSelect("🎉")}>party</button> }));
@@ -211,6 +223,168 @@ describe("the strip", () => {
   it("should offer no more once the message is full", async () => {
     await shoot({ files: Array.from({ length: 10 }, (_, i) => photo(`${i}.jpg`)) });
     expect(screen.queryByRole("button", { name: "Add photos or videos" })).toBeNull();
+  });
+});
+
+describe("a video of the phone", () => {
+  const MB = 1024 * 1024;
+  const film = (over = {}) => ({ path: "/shots/v.mp4", name: "video-1.mp4", size: 10, mimeType: "video/mp4", from: "camera" as const, ...over });
+  const facts = { width: 1080, height: 1920, durationMs: 20_000, hasSound: true, isPlain: true, frames: ["f1", "f2"], poster: "p" };
+  const job = () => phone.render.mock.lastCall![0];
+  const slider = (name: string) => screen.getByRole("slider", { name });
+  const strip = (type: string, x: number, on: Element = document.querySelector(".photo-frames")!) => fireEvent(on, new FakePointer(type, { bubbles: true, button: 0, clientX: x }, 1));
+
+  beforeEach(() => {
+    phone.read = [];
+    phone.probe.mockReset().mockResolvedValue(facts);
+    phone.render.mockReset().mockResolvedValue({ path: "/shots/made.mp4", size: 4, mimeType: "video/mp4" });
+    phone.copy.mockReset().mockResolvedValue({ path: "/shots/copy.mp4", size: 4, mimeType: "video/mp4" });
+    phone.cancel.mockReset().mockResolvedValue(undefined);
+    phone.discard.mockReset().mockResolvedValue(undefined);
+    vi.stubGlobal("Image", class extends Image { decode = async () => {}; });
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob(["png"], { type: "image/png" })));
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      phone.read.push(url.replace(/^.*(?=\/shots)/, ""));
+      return { ok: true, status: 200, blob: async () => new Blob(["x".repeat(url.includes("made") || url.includes("copy") ? 4 : 10)]) };
+    }));
+  });
+
+  it("should send the camera's own untouched video as it is, and take it off the phone after", async () => {
+    await shoot({ files: [film()] });
+    expect(screen.getByText("0:20 · 1080p · 10 B")).toBeInTheDocument();
+    await press("Send");
+    expect(sentFiles()).toEqual([["video-1.mp4"]]);
+    expect([phone.render, phone.copy].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+    expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/v.mp4" }]]);
+  });
+
+  it("should take the place out of one from the gallery, and write anew what not everyone can play", async () => {
+    await shoot({ files: [film({ from: "gallery", name: "IMG_1.MOV" })] });
+    await press("Send");
+    expect(phone.read).toEqual(["/shots/copy.mp4"]);
+    expect(sentFiles()).toEqual([["IMG_1.mp4"]]);
+    // The gallery's own file is not ours to delete.
+    expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/copy.mp4" }]]);
+    cleanup();
+    phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+    await shoot({ files: [film({ from: "gallery" })] });
+    await press("Send");
+    expect(job()).toMatchObject({ startMs: 0, endMs: 20_000, sound: true, width: 1080, height: 1920, matrix: [1, 0, 0, 1, 0, 0], layers: [] });
+  });
+
+  it("should shorten it by its ends as one step each, and mute it", async () => {
+    await shoot({ files: [film()] });
+    strip("pointerdown", 0, slider("Beginning"));
+    for (const x of [20, 50]) strip("pointermove", x);
+    strip("pointerup", 50);
+    await settle();
+    expect(slider("Beginning")).toHaveAttribute("aria-valuenow", "5000");
+    strip("pointerdown", 200, slider("End"));
+    // Past the beginning: a second is left.
+    strip("pointermove", 10);
+    strip("pointerup", 10);
+    await settle();
+    expect(slider("End")).toHaveAttribute("aria-valuenow", "6000");
+    await press("Undo");
+    await press("Without sound");
+    await press("Send");
+    expect(job()).toMatchObject({ startMs: 5000, endMs: 20_000, sound: false });
+  });
+
+  it("should draw what stands still as one picture and hand over a moving sticker by its frames", async () => {
+    const image = { duration: 120_000, close: vi.fn() };
+    vi.stubGlobal("ImageDecoder", class {
+      completed = Promise.resolve();
+      tracks = { ready: Promise.resolve(), selectedTrack: { frameCount: 2 } };
+      decode = async () => ({ image });
+      close = vi.fn();
+    });
+    const moving = new Blob(["gif"], { type: "image/gif" });
+    moving.arrayBuffer = async () => new ArrayBuffer(3);
+    stamps.stickerStamp.mockResolvedValue({ picture: {}, width: 100, height: 100, moving });
+    await shoot({ files: [film()] });
+    await press("Draw");
+    await drag([10, 10], [50, 50]);
+    await press("Done");
+    await press("Emoji and stickers");
+    fireEvent.click(screen.getByText("cat"));
+    await settle();
+    expect(document.querySelectorAll(".photo-moving")).toHaveLength(1);
+    await press("Send");
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(phone.render).toHaveBeenCalled());
+    const [still, sticker] = job().layers;
+    expect(still).toEqual({ data: btoa("png") });
+    const near = (value: number): number => expect.closeTo(value, 3);
+    expect(sticker).toMatchObject({ x: near(540), y: near(960), width: near(388.8), height: near(388.8), turn: near(0), frames: [{ ms: 120 }, { ms: 120 }] });
+  });
+
+  it("should try again finer less when the phone made it too large, and say so when it never fits", async () => {
+    phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+    phone.render.mockResolvedValueOnce({ path: "/shots/big.mp4", size: 200 * MB, mimeType: "video/mp4" });
+    await shoot({ files: [film()] });
+    await press("Send");
+    const bits = phone.render.mock.calls.map(([one]) => one.videoBits);
+    expect(bits).toHaveLength(2);
+    expect(phone.discard).toHaveBeenCalledWith({ path: "/shots/big.mp4" });
+    expect(sentFiles()).toEqual([["video-1.mp4"]]);
+    cleanup();
+    phone.probe.mockResolvedValue({ ...facts, durationMs: 5 * 3_600_000, isPlain: false });
+    await shoot({ files: [film()] });
+    await press("Send");
+    expect(phone.render).toHaveBeenCalledTimes(2);
+    expect(toasts()).toEqual(["This video is too long for one message. Shorten it."]);
+    expect(editor()).toBeInTheDocument();
+  });
+
+  it("should show how far it is, stop when asked, and keep everything", async () => {
+    phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+    let refuse!: (why: unknown) => void;
+    phone.render.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+    phone.cancel.mockImplementation(async () => refuse({ code: "cancelled" }));
+    await shoot({ files: [film()] });
+    await press("Without sound");
+    await press("Send");
+    await act(async () => phone.progress!({ part: 0.42 }));
+    const busy = screen.getByRole("progressbar", { name: "Preparing the video" });
+    expect(busy).toHaveAttribute("aria-valuenow", "42");
+    fireEvent.click(within(busy).getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(toasts()).toEqual([]);
+    expect(button("Without sound")).toHaveAttribute("aria-pressed", "true");
+    expect(phone.discard).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("should keep the edits and say why when the phone cannot write it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+    phone.render.mockRejectedValue({ code: "storage" });
+    await shoot({ files: [film()] });
+    await press("Send");
+    expect(toasts()).toEqual(["There is no room left on the phone"]);
+    expect(editor()).toBeInTheDocument();
+  });
+
+  it("should take it off the phone when it is removed or the editor is left", async () => {
+    await shoot({ files: [film({ path: "/shots/1.mp4" }), film({ path: "/shots/2.mp4", from: "row" }), film({ path: "content://3", from: "gallery" })] });
+    await press("Remove");
+    expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/1.mp4" }]]);
+    await press("Close");
+    await act(async () => { useConfirmStore.getState().confirm(); });
+    expect(phone.discard.mock.calls.slice(1)).toEqual([[{ path: "/shots/2.mp4" }]]);
+  });
+
+  it("should send one the phone cannot open as it is", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    phone.probe.mockRejectedValue({ code: "failed" });
+    await shoot({ files: [film()] });
+    expect(screen.getByText("This video cannot be shown here. It is sent as it is.")).toBeInTheDocument();
+    await press("Send");
+    expect(sentFiles()).toEqual([["video-1.mp4"]]);
   });
 });
 

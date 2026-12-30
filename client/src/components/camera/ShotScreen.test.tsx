@@ -97,21 +97,21 @@ afterEach(() => {
 
 describe("the gallery", () => {
   const gallery = async () => { fireEvent.click(screen.getByRole("button", { name: "Gallery" })); await settle(); };
-  const picked = (...names: string[]) => ({ files: names.map((name) => ({ file: new File(["x"], name) })), skipped: [], oversized: [] });
+  const picked = (...names: string[]) => ({ videos: [], files: names.map((name) => ({ file: new File(["x"], name) })), skipped: [], oversized: [] });
 
   it("should go on with what was taken and what was picked", async () => {
     await open(5);
     await tap();
     pickNative.mockResolvedValueOnce(picked("old.jpg"));
     await gallery();
-    expect(pickNative).toHaveBeenLastCalledWith("media", 1000, 4);
+    expect(pickNative).toHaveBeenLastCalledWith("media", 1000, 4, false);
     expect(result?.files.map((f) => f.name.slice(0, 5))).toEqual(["photo", "old.j"]);
   });
 
   it("should stay open when nothing is picked, and say what could not be brought", async () => {
     await open();
     await tap();
-    pickNative.mockResolvedValueOnce({ files: [], skipped: ["cloud.jpg"], oversized: [] });
+    pickNative.mockResolvedValueOnce({ files: [], videos: [], skipped: ["cloud.jpg"], oversized: [] });
     await gallery();
     expect(result).toBeUndefined();
     expect(screen.getByRole("button", { name: "Next" })).toBeInTheDocument();
@@ -149,6 +149,20 @@ describe("the gallery row", () => {
     await settle();
     expect(result?.files.map((f) => f.name.slice(0, 5))).toEqual(["photo", "a.jpg"]);
     expect(gallery.close).toHaveBeenCalled();
+  });
+
+  it("should leave a marked video on the phone, and delete it with its mark", async () => {
+    await open();
+    for (const id of ["a", "b"]) {
+      await mark(id);
+      await say("galleryPicked", { id, path: `/cache/shots/${id}`, size: 9e8, name: `${id}.mov`, mimeType: "video/quicktime" });
+    }
+    await say("galleryUnpicked", { id: "a" });
+    expect(plugin.discard.mock.calls).toEqual([[{ path: "/cache/shots/a" }]]);
+    fireEvent.click(next()!);
+    await settle();
+    expect(result?.files).toEqual([{ path: "/cache/shots/b", size: 9e8, name: "b.mov", mimeType: "video/quicktime", from: "row" }]);
+    expect(plugin.discard).toHaveBeenCalledTimes(1);
   });
 
   it("should take a photo out again when its mark goes, also while its file is on the way", async () => {
@@ -255,7 +269,7 @@ describe("shooting", () => {
     await tap();
     fireEvent.click(screen.getByRole("button", { name: "Next (2)" }));
     await settle();
-    expect(result?.files.map((f) => [f.type, f.size])).toEqual([["image/jpeg", 3], ["image/jpeg", 3]]);
+    expect(result?.files.map((f) => [(f as File).type, f.size])).toEqual([["image/jpeg", 3], ["image/jpeg", 3]]);
     expect(result?.files[0].name).toMatch(/^photo-\d{8}-\d{6}\.jpg$/);
     expect(result?.system).toBe(false);
     expect(plugin.close).toHaveBeenCalledTimes(1);

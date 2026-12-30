@@ -1,6 +1,6 @@
 /** Draws an edited photo: the same code for the screen and for the file, so that what is seen is what arrives. */
 
-import { chain, cropView, strokePath, type Edit, type Item, type Label, type Matrix, type Size, type Stroke } from "./photoEdit";
+import { cropView, pictureView, strokePath, type Edit, type Item, type Label, type Matrix, type Size, type Stroke } from "./photoEdit";
 
 export const MARKER_ALPHA = 0.45;
 const LINE_HEIGHT = 1.25;
@@ -111,15 +111,17 @@ function paintItem(ctx: CanvasRenderingContext2D, item: Item) {
 
 /**
  * Fills the whole canvas. `view` goes from the picture's pixels to the canvas. `sheet` is a canvas of the same kind to rub
- * out on: an eraser takes drawings away, never the photo under them.
+ * out on: an eraser takes drawings away, never the photo under them. Without a source only what lies on it is drawn.
  */
-export function paintPhoto(ctx: CanvasRenderingContext2D, source: CanvasImageSource, size: Size, edit: Edit, view: Matrix, sheet: () => HTMLCanvasElement): void {
+export function paintPhoto(ctx: CanvasRenderingContext2D, source: CanvasImageSource | null, size: Size, edit: Edit, view: Matrix, sheet: () => HTMLCanvasElement): void {
   const { canvas } = ctx;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.imageSmoothingQuality = "high";
-  ctx.setTransform(...(edit.look.mirrored ? chain([-1, 0, 0, 1, size.width, 0], view) : view));
-  ctx.drawImage(source, 0, 0, size.width, size.height);
+  if (source) {
+    ctx.setTransform(...pictureView(edit.look, size, view));
+    ctx.drawImage(source, 0, 0, size.width, size.height);
+  }
 
   ctx.setTransform(...view);
   if (edit.strokes.some((s) => s.tool === "eraser")) {
@@ -139,7 +141,7 @@ export function paintPhoto(ctx: CanvasRenderingContext2D, source: CanvasImageSou
 }
 
 /** Draws the finished photo on a canvas of its own size. */
-export function paintFinished(source: CanvasImageSource, size: Size, edit: Edit, scale: number): HTMLCanvasElement {
+export function paintFinished(source: CanvasImageSource | null, size: Size, edit: Edit, scale: number): HTMLCanvasElement {
   const { crop } = edit.look;
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(crop.width * scale));

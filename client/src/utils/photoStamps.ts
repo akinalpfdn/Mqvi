@@ -2,7 +2,7 @@
 
 import { resolveAssetUrl } from "./constants";
 
-export type StampPicture = { picture: CanvasImageSource; width: number; height: number };
+export type StampPicture = { picture: CanvasImageSource; width: number; height: number; /** An animated one's file. */ moving?: Blob };
 
 const DOWNLOAD_TIMEOUT_MS = 15_000;
 /** Letters of this size stay sharp on a large photo. */
@@ -26,14 +26,15 @@ export function emojiStamp(emoji: string): StampPicture {
   return { picture: canvas, width: canvas.width, height: canvas.height };
 }
 
-/** The sticker's picture, a moving one standing still. Its bytes are read by the page: a picture of another address would lock the canvas. */
-export async function stickerStamp(sticker: { file_url: string }): Promise<StampPicture> {
+/** The sticker's picture, its first one when it moves. Its bytes are read by the page: a picture of another address would lock the canvas. */
+export async function stickerStamp(sticker: { file_url: string; animated?: boolean }): Promise<StampPicture> {
   const response = await fetch(resolveAssetUrl(sticker.file_url), {
     // What an <img> left in the cache was answered without the permission a page's own read needs.
     cache: "no-store",
     signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`sticker answered ${response.status}`);
-  const picture = await createImageBitmap(await response.blob());
-  return { picture, width: picture.width, height: picture.height };
+  const file = await response.blob();
+  const picture = await createImageBitmap(file);
+  return { picture, width: picture.width, height: picture.height, moving: sticker.animated ? file : undefined };
 }

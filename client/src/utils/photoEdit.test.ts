@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  apply, begin, commit, cropOfRatio, cropView, fitCrop, invert, isInside, isUntouched, itemAt, mirror, moveCrop, pinchItem,
-  quarterTurn, redo, resizeCrop, straighten, turnOf, undo, untouched, type Crop, type Edit, type Handle, type Look, type Stamp,
+  apply, begin, commit, cropOfRatio, cropView, fitCrop, invert, isInside, isUntouched, itemAt, layersOf, mirror, moveCrop, pinchItem,
+  quarterTurn, redo, resizeCrop, stampView, straighten, turnOf, undo, untouched, type Crop, type Edit, type Handle, type Item, type Look, type Stamp,
 } from "./photoEdit";
 
 const size = { width: 400, height: 300 };
@@ -174,5 +174,33 @@ describe("undo", () => {
     expect(isUntouched(untouched(size), size)).toBe(true);
     expect(isUntouched({ ...untouched(size), items: [stamp()] }, size)).toBe(false);
     expect(isUntouched({ ...untouched(size), look: quarterTurn(untouched(size).look) }, size)).toBe(false);
+  });
+});
+
+describe("layers of a video", () => {
+  const stamp = (id: number, moving?: Blob): Item => ({ kind: "stamp", id, x: 100, y: 50, scale: 2, turn: Math.PI / 2, width: 20, height: 10, picture: {} as CanvasImageSource, moving });
+  const text: Item = { kind: "text", id: 9, x: 0, y: 0, scale: 1, turn: 0, text: "Hi", color: "#ffffff", backdrop: "none", align: "center", size: 10, wrap: 100 };
+  const size = { width: 400, height: 300 };
+  const line = { tool: "pen" as const, color: "red", width: 2, points: [{ x: 1, y: 1 }] };
+  const shape = (edit: Edit) => layersOf(edit).map((layer) => ("moving" in layer ? `moving ${layer.moving.id}` : `${layer.still.strokes.length} lines, ${layer.still.items.map((i) => i.id)}`));
+
+  it("should keep the order, with one picture for what stands still between two that move", () => {
+    const gif = new Blob(["x"]);
+    const edit = { ...untouched(size), strokes: [line], items: [stamp(1), stamp(2, gif), text, stamp(3), stamp(4, gif)] };
+    expect(shape(edit)).toEqual(["1 lines, 1", "moving 2", "0 lines, 9,3", "moving 4"]);
+    expect(shape(untouched(size))).toEqual([]);
+    expect(shape({ ...untouched(size), items: [stamp(2, gif)] })).toEqual(["moving 2"]);
+  });
+
+  it("should place a sticker by its corners as the painter does", () => {
+    const at = stampView(stamp(1) as Stamp, [1, 0, 0, 1, 0, 0]);
+    const near = (value: number): number => expect.closeTo(value, 5);
+    // Twice as large and a quarter clockwise around its middle.
+    expect(apply(at, { x: 0, y: 0 })).toEqual({ x: near(110), y: near(30) });
+    expect(apply(at, { x: 20, y: 10 })).toEqual({ x: near(90), y: near(70) });
+  });
+
+  it("should count a shortened or muted video as touched", () => {
+    expect(isUntouched({ ...untouched(size), clip: { startMs: 0, endMs: 10, isMuted: true } }, size)).toBe(false);
   });
 });

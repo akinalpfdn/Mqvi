@@ -27,10 +27,17 @@ export type Label = Placed & {
   /** Height of the letters, and where a line has to break. */
   size: number; wrap: number;
 };
-export type Stamp = Placed & { kind: "stamp"; picture: CanvasImageSource; width: number; height: number };
+export type Stamp = Placed & {
+  kind: "stamp"; picture: CanvasImageSource; width: number; height: number;
+  /** An animated sticker's own file. It moves on a video; on a photo it stands still. */
+  moving?: Blob;
+};
 export type Item = Label | Stamp;
 
-export type Edit = { look: Look; strokes: Stroke[]; items: Item[] };
+/** What stays of a video, in milliseconds. */
+export type Clip = { startMs: number; endMs: number; isMuted: boolean };
+
+export type Edit = { look: Look; strokes: Stroke[]; items: Item[]; /** Absent for a photo, and for a video that is kept whole. */ clip?: Clip };
 
 /** a c e / b d f, as a canvas takes it. */
 export type Matrix = [a: number, b: number, c: number, d: number, e: number, f: number];
@@ -70,7 +77,7 @@ export function untouched(size: Size): Edit {
 
 export function isUntouched(edit: Edit, size: Size): boolean {
   const { quarter, angle, mirrored, crop } = edit.look;
-  return !edit.strokes.length && !edit.items.length && quarter % 4 === 0 && !angle && !mirrored &&
+  return !edit.strokes.length && !edit.items.length && !edit.clip && quarter % 4 === 0 && !angle && !mirrored &&
     crop.width >= size.width - 0.5 && crop.height >= size.height - 0.5;
 }
 
@@ -196,6 +203,34 @@ export function mirror(edit: Edit, size: Size): Edit {
 }
 
 // ─── What is put on the picture ───
+
+export type Layer = { still: Edit } | { moving: Stamp & { moving: Blob } };
+
+const isMoving = (item: Item): item is Stamp & { moving: Blob } => item.kind === "stamp" && !!item.moving;
+
+/** What lies on a video, from the bottom up: pictures that stand still, and between them the stickers that move. */
+export function layersOf(edit: Edit): Layer[] {
+  const layers: Layer[] = [];
+  let still: Edit = { ...edit, items: [] };
+  const close = () => { if (still.strokes.length || still.items.length) layers.push({ still }); };
+  for (const item of edit.items) {
+    if (isMoving(item)) {
+      close();
+      layers.push({ moving: item });
+      still = { ...edit, strokes: [], items: [] };
+    } else still.items.push(item);
+  }
+  close();
+  return layers;
+}
+
+/** From a stamp's own pixels, counted from its top left, to where the picture goes by `view`. */
+export function stampView(stamp: Stamp, view: Matrix): Matrix {
+  return chain(move(-stamp.width / 2, -stamp.height / 2), chain(grow(stamp.scale), chain(rotate(stamp.turn), chain(move(stamp.x, stamp.y), view))));
+}
+
+/** With the picture itself mirrored, where the look says so. */
+export const pictureView = (look: Look, size: Size, view: Matrix): Matrix => (look.mirrored ? chain([-1, 0, 0, 1, size.width, 0], view) : view);
 
 /** Half its size on the picture, unturned. */
 export function halfOf(item: Item, measure: (label: Label) => Size): Size {

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { boxOf, readShot, ShotCamera } from "../../native/shotCamera";
-import { hasShotGallery, ShotGallery } from "../../native/shotGallery";
+import { hasShotGallery, ShotGallery, type GalleryFailure, type GalleryFile } from "../../native/shotGallery";
+import { discardVideos, type Media } from "../../native/videoEdit";
 import type { ShotRequest } from "../../stores/shotCameraStore";
 import { useToastStore } from "../../stores/toastStore";
 import { MAX_FILE_SIZE } from "../../utils/constants";
@@ -18,7 +19,7 @@ type Options = {
   /** Marks with the file still on the way. */
   arriving: string[];
   onArriving: (change: (now: string[]) => string[]) => void;
-  onFile: (file: File, id: string) => void;
+  onMedia: (media: Media, id: string) => void;
   onUnpicked: (id: string) => void;
   onLarge: (isLarge: boolean) => void;
 };
@@ -51,19 +52,20 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
     marks.current.add(id);
     setArriving((now) => [...now, id]);
   });
-  const failed = useEffectEvent((id: string, reason: "size" | "unreadable") => {
+  const failed = useEffectEvent((id: string, reason: GalleryFailure) => {
     if (reason === "size") notifyRejected([{ name: t("photo") }], { reason: maxBytes < MAX_FILE_SIZE ? "e2eeSize" : "size", maxBytes });
-    else addToast("error", t("attachPickFailed"));
+    else addToast("error", t(reason === "storage" ? "shotNoRoom" : "attachPickFailed"));
     drop(id);
   });
-  const picked = useEffectEvent(async (shot: Parameters<typeof readShot>[0] & { id: string }) => {
-    const { id } = shot;
+  const picked = useEffectEvent(async (shot: GalleryFile) => {
+    const { id, path, size, name, mimeType } = shot;
+    const isVideo = mimeType.startsWith("video/");
     try {
-      // Read in any case: that takes its file off the phone.
-      const file = await readShot(shot);
-      if (!marks.current.has(id)) return;
+      // Read in any case: that takes its file off the phone. A video stays there for the editor.
+      const media: Media = isVideo ? { path, size, name, mimeType, from: "row" } : await readShot(shot);
+      if (!marks.current.has(id)) return discardVideos([media]);
       setArriving((now) => now.filter((one) => one !== id));
-      options.onFile(file, id);
+      options.onMedia(media, id);
     } catch (err) {
       console.error("[shotGallery] a picked file could not be read:", err);
       if (marks.current.has(id)) failed(id, "unreadable");

@@ -3,6 +3,7 @@
 
 import { Capacitor } from "@capacitor/core";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
+import type { PhoneVideo } from "../native/videoEdit";
 import { isCapacitor } from "./constants";
 
 /**
@@ -85,6 +86,8 @@ function isCancellation(err: unknown): boolean {
 /** What the picker came back with: what it could read, what it could not, and what was too big. */
 export type PickResult = {
   files: PickedAttachment[];
+  /** Left on the phone, when that was asked for. */
+  videos: PhoneVideo[];
   skipped: string[];
   oversized: { name: string }[];
 };
@@ -99,17 +102,17 @@ export type PickResult = {
  * `maxFiles` is how much room the composer has left, handed to the OS picker so it stops the
  * selection itself rather than letting someone choose fifteen photos and lose the message at submit.
  */
-export async function pickNative(kind: PickKind, maxBytes: number, maxFiles: number): Promise<PickResult> {
-  if (maxFiles <= 0) return { files: [], skipped: [], oversized: [] };
+export async function pickNative(kind: PickKind, maxBytes: number, maxFiles: number, keepVideos = false): Promise<PickResult> {
+  if (maxFiles <= 0) return { files: [], videos: [], skipped: [], oversized: [] };
   try {
-    return await runPicker(kind, maxBytes, maxFiles);
+    return await runPicker(kind, maxBytes, maxFiles, keepVideos);
   } catch (err) {
-    if (isCancellation(err)) return { files: [], skipped: [], oversized: [] };
+    if (isCancellation(err)) return { files: [], videos: [], skipped: [], oversized: [] };
     throw err;
   }
 }
 
-async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number): Promise<PickResult> {
+async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number, keepVideos: boolean): Promise<PickResult> {
   const result =
     kind === "media"
       ? await FilePicker.pickMedia({ readData: false, limit: maxFiles })
@@ -118,12 +121,17 @@ async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number): Pr
   // readData is off on purpose — base64ing a 100 MB video to move it across the bridge would cost
   // far more than it buys, so each file is read from its path instead.
   const picked: PickedAttachment[] = [];
+  const videos: PhoneVideo[] = [];
   const skipped: string[] = [];
   const oversized: { name: string }[] = [];
 
   for (const entry of result.files) {
     if (!entry.path) {
       skipped.push(entry.name);
+      continue;
+    }
+    if (keepVideos && entry.mimeType.startsWith("video/")) {
+      videos.push({ path: entry.path, name: entry.name, size: entry.size, mimeType: entry.mimeType, from: "gallery" });
       continue;
     }
     if (entry.size > maxBytes) {
@@ -146,5 +154,5 @@ async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number): Pr
       skipped.push(entry.name);
     }
   }
-  return { files: picked, skipped, oversized };
+  return { files: picked, videos, skipped, oversized };
 }

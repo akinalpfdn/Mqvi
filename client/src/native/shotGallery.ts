@@ -8,6 +8,9 @@ import type { ShotBox } from "./shotCamera";
 
 export type GalleryFile = { id: string; path: string; size: number; name: string; mimeType: string };
 
+/** Larger than a message takes, no room for it on the phone, or not to be read. */
+export type GalleryFailure = "size" | "storage" | "unreadable";
+
 type ShotGalleryPlugin = {
   /** `shown` is false on phones without such a panel. `canGrow`: large, it scrolls through everything. */
   open(options: { box: ShotBox; maxFiles: number; maxBytes: number }): Promise<{ shown: boolean; canGrow?: boolean }>;
@@ -19,7 +22,7 @@ type ShotGalleryPlugin = {
   /** Marked, its file is on the way. */
   addListener(event: "galleryPicking" | "galleryUnpicked", handler: (event: { id: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: "galleryPicked", handler: (event: GalleryFile) => void): Promise<PluginListenerHandle>;
-  addListener(event: "galleryFailed", handler: (event: { id: string; reason: "size" | "unreadable" }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "galleryFailed", handler: (event: { id: string; reason: GalleryFailure }) => void): Promise<PluginListenerHandle>;
   /** Pulled up while low; done with marking while large; taken away by the system. */
   addListener(event: "galleryPulled" | "galleryDone" | "galleryGone", handler: () => void): Promise<PluginListenerHandle>;
 };

@@ -5,8 +5,10 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useConfirm } from "../../hooks/useConfirm";
+import { isPhoneVideo, VideoEdit, type Media } from "../../native/videoEdit";
 import { useToastStore } from "../../stores/toastStore";
-import { apply, cropView, invert, turnOf, type Item, type Label, type Look } from "../../utils/photoEdit";
+import { apply, cropView, invert, turnOf, type Clip, type Item, type Label, type Look } from "../../utils/photoEdit";
+import { formatBytes } from "../../utils/formatBytes";
 import { emojiStamp, stickerStamp, type StampPicture } from "../../utils/photoStamps";
 import LoadingIndicator from "../shared/LoadingIndicator";
 import StickersModal from "../stickers/StickersModal";
@@ -20,13 +22,16 @@ import PhotoTop, { type PhotoTool } from "./PhotoTop";
 import StampDrawer from "./StampDrawer";
 import TextTool, { type Written } from "./TextTool";
 import { useBoxSize } from "./useBoxSize";
+import { finishItems, NotFinished, outcomeOf } from "./finishItems";
+import StageVideo from "./StageVideo";
+import TrimBar from "./TrimBar";
+import BusyScreen from "./BusyScreen";
 import { usePhotoItems, type PhotoItem } from "./usePhotoItems";
 import "../camera/shot.css";
 import "./photo.css";
 
-
 type Props = {
-  files: File[];
+  files: Media[];
   /** How many files the message takes, and how large each may be. */
   maxFiles: number;
   maxBytes: number;
@@ -35,9 +40,9 @@ type Props = {
   /** Who gets them. */
   recipient: string;
   /** Opens the camera screen, which has the gallery too, for more beside the `held` ones. `openInput` where the page has to ask by itself. */
-  onCamera: (held: number, add: (files: File[]) => void, openInput: () => void) => void;
+  onCamera: (held: number, add: (media: Media[]) => void, openInput: () => void) => void;
   /** Which of the files the message still takes. */
-  onAdmit: (files: File[], held: number) => File[];
+  onAdmit: (media: Media[], held: number) => Media[];
   onClose: () => void;
   /** Takes the finished files; the editor is gone after it. */
   onSend: (files: File[]) => void;
@@ -66,7 +71,13 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
   const [style, setStyle] = useState(FIRST_TEXT);
   const [stickerPlace, setStickerPlace] = useState<string | null>(null);
   const [isHandsOn, setIsHandsOn] = useState(false);
-  const [isSending, setIsSending] = useState(false);
+  /** From 0 to 1 while the files are made. */
+  const [part, setPart] = useState<number | null>(null);
+  const isSending = part !== null;
+  const isStopped = useRef(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const playhead = useRef<HTMLSpanElement>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const room = useBoxSize(box);
   const nextItemId = useRef(1);
@@ -79,13 +90,47 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
   const crop = edit?.look.crop;
   const scale = room && crop ? Math.min(room.width / crop.width, room.height / crop.height) : 0;
   const canEdit = !!(edit && size && source);
+  const film = canEdit && isPhoneVideo(current.media) && current.facts ? { media: current.media, facts: current.facts } : null;
+  const clip: Clip = edit?.clip ?? { startMs: 0, endMs: film?.facts.durationMs ?? 0, isMuted: false };
+  const outcome = film && edit ? outcomeOf(film.media, film.facts, edit, maxBytes) : null;
+  const plan = outcome && "plan" in outcome ? outcome.plan : null;
+  const isTooLong = !!outcome && "plan" in outcome && !outcome.plan;
+
+  function stop() {
+    isStopped.current = true;
+    void VideoEdit.cancel().catch(() => {});
+  }
 
   async function leave() {
-    if (isSending) return;
+    if (isSending) return stop();
     if (await confirm({ message: t("photoLeave"), confirmLabel: t("photoLeaveYes"), danger: true })) onClose();
   }
   const step = () => (tool ? setTool(null) : void leave());
   useBackHandler(step);
+
+  function setClip(next: Clip) {
+    if (!film) return;
+    const isWhole = !next.isMuted && next.startMs <= 0 && next.endMs >= film.facts.durationMs;
+    photos.edit(current.id, (now) => ({ ...now, clip: isWhole ? undefined : next }));
+  }
+
+  function showTime(ms: number) {
+    if (film) playhead.current?.style.setProperty("--at", `${(ms / Math.max(1, film.facts.durationMs)) * 100}%`);
+  }
+
+  function scrub(ms: number) {
+    setIsPlaying(false);
+    if (video.current) video.current.currentTime = ms / 1000;
+    showTime(ms);
+  }
+
+  /** "0:12 · 720p · 14 MB" */
+  function noteOf(): string {
+    if (!film || isTooLong) return t("videoTooLong");
+    const seconds = Math.round((clip.endMs - clip.startMs) / 1000);
+    const { width, height } = plan ?? film.facts;
+    return [`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, `${Math.min(width, height)}p`, formatBytes(plan?.bytes ?? film.media.size)].join(" · ");
+  }
 
   /** Puts something in the middle of what is seen, upright there. */
   function put(photo: PhotoItem, make: (look: Look) => Unplaced) {
@@ -99,10 +144,10 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
     });
   }
 
-  function stamp(photo: PhotoItem, { picture, width, height }: StampPicture) {
+  function stamp(photo: PhotoItem, { picture, width, height, moving }: StampPicture) {
     put(photo, ({ crop: seen }) => {
       const by = (Math.min(seen.width, seen.height) * STAMP_WIDTH) / Math.max(width, height);
-      return { kind: "stamp", picture, width: width * by, height: height * by };
+      return { kind: "stamp", picture, moving, width: width * by, height: height * by };
     });
   }
 
@@ -131,22 +176,31 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
   }
 
   function openTool(next: PhotoTool) {
+    setIsPlaying(false);
     if (next === "text") openText(null);
     else setTool(next);
   }
 
   async function send() {
     if (isSending) return;
-    setIsSending(true);
-    const finished = await photos.finish(maxBytes);
-    if (finished) return onSend(finished);
-    setIsSending(false);
-    addToast("error", t("photoFailed"));
+    setIsPlaying(false);
+    if (isTooLong) return addToast("error", t("videoTooLong"));
+    isStopped.current = false;
+    setPart(0);
+    try {
+      const finished = await photos.keepFor(() => finishItems(items, maxBytes, setPart, () => isStopped.current));
+      onSend(finished);
+    } catch (err) {
+      setPart(null);
+      const says = err instanceof NotFinished ? err.says : "photoFailed";
+      if (says) addToast("error", t(says));
+    }
   }
 
-  const add = (more: File[]) => photos.add(onAdmit(more.filter((file) => /^(image|video)\//.test(file.type)), items.length));
+  const add = (more: Media[]) => photos.add(onAdmit(more.filter((one) => isPhoneVideo(one) || /^(image|video)\//.test(one.type)), items.length));
   function addMore() {
     // Its sound would be in what is recorded next.
+    setIsPlaying(false);
     screen.current?.querySelector<HTMLVideoElement>("video[controls]")?.pause();
     onCamera(items.length, add, () => cameraInput.current?.click());
   }
@@ -155,7 +209,7 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
     e.target.value = "";
   };
 
-  return createPortal(
+  return createPortal(<>
     <section ref={screen} tabIndex={-1} className="photo-screen" role="dialog" aria-modal="true" aria-label={t("photoEditor")} data-hands-on={isHandsOn} inert={isSending}
       onKeyDown={(e) => {
         // A window opened from here is no part of this one, though its keys come by.
@@ -167,11 +221,15 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
           onDone={(next) => { photos.edit(current.id, () => next); setTool(null); }} />
       ) : canEdit ? (
         <PhotoStage key={current.id} ref={setBox} scale={scale} source={source} size={size} edit={edit} brush={tool === "draw" ? brush : null}
+          video={film ? (view) => (
+            <StageVideo ref={video} video={film.media} poster={film.facts.poster} size={size} edit={edit} view={view} scale={scale} clip={clip}
+              isPlaying={isPlaying && !isSending} onPlaying={setIsPlaying} onTime={showTime} />
+          ) : undefined} onTap={film ? () => setIsPlaying(!isPlaying) : undefined}
           hiddenId={writing?.label?.id ?? null} onCommit={(next) => photos.edit(current.id, () => next)} onEditText={openText} onHandsOn={setIsHandsOn} />
       ) : (
         <div className="photo-stage">
-          {current?.isVideo ? <FileVideo key={current.id} file={current.file} />
-            : current?.isClosed ? <p>{t("photoClosed")}</p> : <LoadingIndicator />}
+          {current?.isVideo && current.media instanceof File ? <FileVideo key={current.id} file={current.media} />
+            : current?.isClosed ? <p>{t(current.isVideo ? "videoClosed" : "photoClosed")}</p> : <LoadingIndicator />}
         </div>
       )}
 
@@ -179,10 +237,14 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
         <PhotoTop onLeave={() => void leave()} isDrawing={tool === "draw"} onTool={canEdit ? openTool : undefined}
           onUndo={current?.history?.past.length ? () => photos.undo(current.id) : undefined} onRedo={current?.history?.future.length ? () => photos.redo(current.id) : undefined} />
       )}
+      {film && !tool && !writing && (
+        <TrimBar key={current.id} facts={film.facts} clip={clip} note={noteOf()} isTooLong={isTooLong} isPlaying={isPlaying} playhead={playhead}
+          onPlay={() => setIsPlaying(!isPlaying)} onChange={setClip} onScrub={scrub} />
+      )}
       {tool === "draw" && <DrawPanel brush={brush} onChange={setBrush} onDone={() => setTool(null)} />}
       {!tool && !writing && (
         <footer className="photo-foot">
-          <PhotoStrip items={items} currentId={current?.id ?? -1} onSelect={photos.select} onRemove={photos.remove} />
+          <PhotoStrip items={items} currentId={current?.id ?? -1} onSelect={(id) => { setIsPlaying(false); photos.select(id); }} onRemove={photos.remove} />
           <CaptionField caption={caption} onAdd={items.length < maxFiles ? addMore : undefined} />
           <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={handleInput} />
           <div className="photo-send-row">
@@ -207,7 +269,8 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
       )}
       {writing && <TextTool first={writing.first} onDone={write} />}
       {stickerPlace && <StickersModal place={stickerPlace} onClose={() => setStickerPlace(null)} />}
-    </section>,
-    document.body,
+    </section>
+    {isSending && items.some((item) => isPhoneVideo(item.media)) && <BusyScreen part={part} onStop={stop} />}
+  </>, document.body,
   );
 }

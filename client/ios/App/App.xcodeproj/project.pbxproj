@@ -21,6 +21,7 @@
 		AE93273B8E7711CC00AB1032 /* OwnCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE93273B8E7711CC00AB1031 /* OwnCamera.swift */; };
 		F4AB34012FF0A00100AA0330 /* ShotCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB34002FF0A00100AA0330 /* ShotCamera.swift */; };
 		F4AB46012FF0A00100AA0330 /* GalleryPicks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB46002FF0A00100AA0330 /* GalleryPicks.swift */; };
+		F4AB48012FF0A00100AA0330 /* VideoRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB48002FF0A00100AA0330 /* VideoRender.swift */; };
 		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
 		B5CFF4E18B1249BB0ECA2012 /* AudioRouteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */; };
 		A69CC609012FEC13D8007B44 /* CallRecents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69CC609022FEC13D8007B44 /* CallRecents.swift */; };
@@ -50,6 +51,7 @@
 		F4AB36012FF0A00100AA0330 /* ShotCaptureDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB36002FF0A00100AA0330 /* ShotCaptureDevice.swift */; };
 		F4AB35012FF0A00100AA0330 /* ShotCameraPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB35002FF0A00100AA0330 /* ShotCameraPlugin.swift */; };
 		F4AB47012FF0A00100AA0330 /* ShotGalleryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB47002FF0A00100AA0330 /* ShotGalleryPlugin.swift */; };
+		F4AB49012FF0A00100AA0330 /* VideoEditPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB49002FF0A00100AA0330 /* VideoEditPlugin.swift */; };
 		F4AB02012FF0A00100AA0001 /* AttachmentSaverPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB02002FF0A00100AA0001 /* AttachmentSaverPlugin.swift */; };
 		F4BE564F2F830F7A001A1477 /* NativeVoicePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */; };
 		F4CAAA04012FEC13D8007B44CC /* PendingCallHangups.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CAAA04022FEC13D8007B44CC /* PendingCallHangups.swift */; };
@@ -112,6 +114,7 @@
 		AE93273B8E7711CC00AB1031 /* OwnCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OwnCamera.swift; path = ../CallSupport/Sources/CallSupport/OwnCamera.swift; sourceTree = SOURCE_ROOT; };
 		F4AB34002FF0A00100AA0330 /* ShotCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShotCamera.swift; path = ../CallSupport/Sources/CallSupport/ShotCamera.swift; sourceTree = SOURCE_ROOT; };
 		F4AB46002FF0A00100AA0330 /* GalleryPicks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GalleryPicks.swift; path = ../CallSupport/Sources/CallSupport/GalleryPicks.swift; sourceTree = SOURCE_ROOT; };
+		F4AB48002FF0A00100AA0330 /* VideoRender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VideoRender.swift; path = ../CallSupport/Sources/CallSupport/VideoRender.swift; sourceTree = SOURCE_ROOT; };
 		A693273B8E7711CC00AA0001 /* RoomCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCameras.swift; sourceTree = "<group>"; };
 		B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRouteSession.swift; sourceTree = "<group>"; };
 		A69CC609022FEC13D8007B44 /* CallRecents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallRecents.swift; path = ../CallSupport/Sources/CallSupport/CallRecents.swift; sourceTree = SOURCE_ROOT; };
@@ -139,6 +142,7 @@
 		F4AB36002FF0A00100AA0330 /* ShotCaptureDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShotCaptureDevice.swift; sourceTree = "<group>"; };
 		F4AB35002FF0A00100AA0330 /* ShotCameraPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShotCameraPlugin.swift; sourceTree = "<group>"; };
 		F4AB47002FF0A00100AA0330 /* ShotGalleryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShotGalleryPlugin.swift; sourceTree = "<group>"; };
+		F4AB49002FF0A00100AA0330 /* VideoEditPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoEditPlugin.swift; sourceTree = "<group>"; };
 		F4AB02002FF0A00100AA0001 /* AttachmentSaverPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentSaverPlugin.swift; sourceTree = "<group>"; };
 		F4BE564D2F830C76001A1477 /* App-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "App-Bridging-Header.h"; sourceTree = "<group>"; };
 		F4BE564E2F830F7A001A1477 /* NativeVoicePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVoicePlugin.swift; sourceTree = "<group>"; };
@@ -250,6 +254,7 @@
 				AE93273B8E7711CC00AB1031 /* OwnCamera.swift */,
 				F4AB34002FF0A00100AA0330 /* ShotCamera.swift */,
 				F4AB46002FF0A00100AA0330 /* GalleryPicks.swift */,
+				F4AB48002FF0A00100AA0330 /* VideoRender.swift */,
 				B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */,
 				AE93273B8E7711CC00AA0011 /* CallPicture.swift */,
 				AE93273B8E7711CC00AB0011 /* CameraVisibility.swift */,
@@ -267,6 +272,7 @@
 				F4AB36002FF0A00100AA0330 /* ShotCaptureDevice.swift */,
 				F4AB35002FF0A00100AA0330 /* ShotCameraPlugin.swift */,
 				F4AB47002FF0A00100AA0330 /* ShotGalleryPlugin.swift */,
+				F4AB49002FF0A00100AA0330 /* VideoEditPlugin.swift */,
 				F4AB02002FF0A00100AA0001 /* AttachmentSaverPlugin.swift */,
 				B27AF0302FF0A00100AA0001 /* RememberedLoginPlugin.swift */,
 				B27AF0402FF0A00100AA0001 /* PasswordManagerPlugin.swift */,
@@ -461,6 +467,7 @@
 				AE93273B8E7711CC00AB1032 /* OwnCamera.swift in Sources */,
 				F4AB34012FF0A00100AA0330 /* ShotCamera.swift in Sources */,
 				F4AB46012FF0A00100AA0330 /* GalleryPicks.swift in Sources */,
+				F4AB48012FF0A00100AA0330 /* VideoRender.swift in Sources */,
 				B5CFF4E18B1249BB0ECA2012 /* AudioRouteSession.swift in Sources */,
 				AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */,
 				AE93273B8E7711CC00AB0012 /* CameraVisibility.swift in Sources */,
@@ -486,6 +493,7 @@
 				F4AB36012FF0A00100AA0330 /* ShotCaptureDevice.swift in Sources */,
 				F4AB35012FF0A00100AA0330 /* ShotCameraPlugin.swift in Sources */,
 				F4AB47012FF0A00100AA0330 /* ShotGalleryPlugin.swift in Sources */,
+				F4AB49012FF0A00100AA0330 /* VideoEditPlugin.swift in Sources */,
 				F4AB02012FF0A00100AA0001 /* AttachmentSaverPlugin.swift in Sources */,
 				B27AF0312FF0A00100AA0001 /* RememberedLoginPlugin.swift in Sources */,
 				B27AF0412FF0A00100AA0001 /* PasswordManagerPlugin.swift in Sources */,

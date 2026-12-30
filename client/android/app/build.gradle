@@ -58,6 +58,8 @@ dependencies {
     implementation "androidx.camera:camera-lifecycle:$cameraxVersion"
     implementation "androidx.camera:camera-video:$cameraxVersion"
     implementation "androidx.camera:camera-view:$cameraxVersion"
+    implementation "androidx.media3:media3-transformer:$media3Version"
+    implementation "androidx.media3:media3-effect:$media3Version"
     // Clears the background of a sticker picture (SubjectCutterPlugin.kt). The model comes from Play services.
     implementation 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1'
     // LiveKit's public API exposes protobuf enums (Encryption.Type); the runtime copy comes with LiveKit.

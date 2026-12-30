@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { boxOf, readShot, ShotCamera, shotFailure, type Ending, type Flash, type Lens, type NativeShot, type ShotFailure } from "../../native/shotCamera";
+import { boxOf, nameOfShot, readShot, ShotCamera, shotFailure, type Ending, type Flash, type Lens, type NativeShot, type ShotFailure } from "../../native/shotCamera";
+import { discardVideo, discardVideos, isPhoneVideo, urlOfVideo, type Media, type PhoneVideo } from "../../native/videoEdit";
 import type { ShotRequest } from "../../stores/shotCameraStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 
-export type Taken = { id: number; file: File; url: string; isVideo: boolean; /** Its mark in the phone's gallery. */ galleryId?: string };
+export type Taken = { id: number; media: Media; url: string; isVideo: boolean; /** Its mark in the phone's gallery. */ galleryId?: string };
 type Trouble = Extract<ShotFailure, "denied" | "blocked" | "failed"> | "inUse";
 
 const ENDINGS: Partial<Record<Ending, string>> = {
@@ -43,30 +44,42 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
   const isRecording = useRef(false);
   const wasSilentTold = useRef(false);
 
-  const addFile = useCallback((file: File, galleryId?: string) => {
-    const url = URL.createObjectURL(file);
-    urls.current.add(url);
+  /** Every video that is here, for a screen that goes without passing them on. */
+  const videos = useRef(new Set<PhoneVideo>());
+
+  const addMedia = useCallback((media: Media, galleryId?: string) => {
+    const isVideo = isPhoneVideo(media);
+    const url = isVideo ? urlOfVideo(media) : URL.createObjectURL(media);
+    if (isVideo) videos.current.add(media);
+    else urls.current.add(url);
     const id = nextId.current++;
-    setTaken((now) => [...now, { id, file, url, isVideo: file.type.startsWith("video/"), galleryId }]);
+    setTaken((now) => [...now, { id, media, url, isVideo: isVideo || media.type.startsWith("video/"), galleryId }]);
   }, []);
 
   const add = useCallback(async (shot: NativeShot) => {
+    if (shot.durationMs !== undefined) {
+      // It stays on the phone: the editor has to work on it there.
+      const video: PhoneVideo = { path: shot.path, name: nameOfShot(shot.mimeType, new Date()), size: shot.size, mimeType: shot.mimeType, from: "camera" };
+      return isMounted.current ? addMedia(video) : discardVideo(video);
+    }
     try {
       const file = await readShot(shot);
-      if (isMounted.current) addFile(file);
+      if (isMounted.current) addMedia(file);
     } catch (err) {
       console.error("[shotCamera] a shot could not be read:", err);
       if (isMounted.current) addToast("error", t("shotFailed"));
     }
-  }, [addFile, addToast, t]);
+  }, [addMedia, addToast, t]);
 
   useEffect(() => {
     isMounted.current = true;
-    const known = urls.current;
+    const known = urls.current, left = videos.current;
     return () => {
       isMounted.current = false;
       for (const url of known) URL.revokeObjectURL(url);
       known.clear();
+      discardVideos([...left]);
+      left.clear();
     };
   }, []);
 
@@ -201,12 +214,15 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
     if (lens) void ShotCamera.focus({ x, y }).catch(() => {});
   }
 
-  function remove(id: number) {
-    setTaken((now) => now.filter((shot) => shot.id !== id));
+  function drop(which: (shot: Taken) => boolean) {
+    for (const { media } of taken.filter(which)) if (isPhoneVideo(media) && videos.current.delete(media)) discardVideo(media);
+    setTaken((now) => now.filter((shot) => !which(shot)));
   }
 
-  function removeFromGallery(galleryId: string) {
-    setTaken((now) => now.filter((shot) => shot.galleryId !== galleryId));
+  /** Everything here, for whoever goes on with it. */
+  function passOn(): Media[] {
+    videos.current.clear();
+    return taken.map((shot) => shot.media);
   }
 
   function retry() {
@@ -217,7 +233,9 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
 
   return {
     lens, trouble, flash, zoom, tilt, taken, isTaking, recordedMs, photosOnly, isFull, canShoot,
-    take, record, stop, turn, nextFlash, zoomTo, focus, addFile, remove, removeFromGallery, retry,
+    take, record, stop, turn, nextFlash, zoomTo, focus, addMedia, passOn, retry,
+    remove: (id: number) => drop((shot) => shot.id === id),
+    removeFromGallery: (galleryId: string) => drop((shot) => shot.galleryId === galleryId),
     openSettings: () => void ShotCamera.openSettings().catch(() => {}),
   };
 }

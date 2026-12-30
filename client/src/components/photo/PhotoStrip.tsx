@@ -18,7 +18,7 @@ export default function PhotoStrip({ items, currentId, onSelect, onRemove }: Pro
       {items.map((item, i) => (
         <li key={item.id} data-current={item.id === currentId}>
           <button type="button" className="photo-pick" aria-pressed={item.id === currentId} aria-label={t(item.isVideo ? "photoVideoNumber" : "photoNumber", { number: i + 1 })} onClick={() => onSelect(item.id)}>
-            {item.isVideo ? <FileVideo file={item.file} isThumb /> : item.thumb && <img src={item.thumb} alt="" />}
+            {item.media instanceof File && item.isVideo ? <FileVideo file={item.media} isThumb /> : item.thumb && <img src={item.thumb} alt="" />}
           </button>
           {item.id === currentId && (
             <button type="button" aria-label={t("shotRemove")} title={t("shotRemove")} onClick={() => onRemove(item.id)}>

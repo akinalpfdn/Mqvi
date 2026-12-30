@@ -661,7 +661,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
               text: content, read: readWritten, write, edit: (change) => { sendTyping(); return edit(change); },
               mentions: mode === "dm" ? undefined : { serverId, participants },
             }}
-            onCamera={photoEditor.addFromCamera} onAdmit={photoEditor.admit} onClose={photoEditor.close} onSend={sendPhotos} />
+            onCamera={photoEditor.openCamera} onAdmit={photoEditor.admit} onClose={photoEditor.close} onSend={sendPhotos} />
         )}
         {stickerPlace && <StickersModal place={stickerPlace} onClose={closeStickers} />}
 

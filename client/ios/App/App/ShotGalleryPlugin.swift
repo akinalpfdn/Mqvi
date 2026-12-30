@@ -53,8 +53,8 @@ public class ShotGalleryPlugin: CAPPlugin, CAPBridgedPlugin {
             look.selectionLimit = maxFiles
             look.disabledCapabilities = [.search, .stagingArea, .collectionNavigation, .selectionActions]
             look.edgesWithoutContentMargins = .all
-            // What every other phone and computer can show.
-            look.preferredAssetRepresentationMode = .compatible
+            // As it is: the editor makes what everyone can show, and iOS would first write a long video anew.
+            look.preferredAssetRepresentationMode = .current
             let picker = PHPickerViewController(configuration: look)
             picker.delegate = self
             picker.overrideUserInterfaceStyle = .dark
@@ -122,7 +122,8 @@ public class ShotGalleryPlugin: CAPPlugin, CAPBridgedPlugin {
                 done.resume(with: Result {
                     guard let url else { throw error ?? Unreadable() }
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    guard size <= maxBytes else { throw TooLarge() }
+                    // The editor makes a video fit.
+                    guard type == .movie || size <= maxBytes else { throw TooLarge() }
                     try FileManager.default.createDirectory(at: ShotCaptureDevice.folder, withIntermediateDirectories: true)
                     let file = ShotCaptureDevice.folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
                     // The system takes its own away as soon as this returns.

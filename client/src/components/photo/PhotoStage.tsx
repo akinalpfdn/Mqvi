@@ -1,9 +1,10 @@
 /** The photo being edited: fingers draw on it, or move, turn and grow what lies on it. */
 
-import { useMemo, useRef, useState, type Ref } from "react";
+import { useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { apply, cropView, halfOf, invert, itemAt, pinchItem, type Edit, type Item, type Label, type Point, type Size, type Stroke, type Tool } from "../../utils/photoEdit";
+import { apply, cropView, halfOf, invert, itemAt, pinchItem, type Edit, type Item, type Label, type Matrix, type Point, type Size, type Stroke, type Tool } from "../../utils/photoEdit";
 import { layOut } from "../../utils/photoPaint";
+import LayerStack from "./LayerStack";
 import PhotoCanvas from "./PhotoCanvas";
 
 export type Brush = { tool: Tool; color: string; /** CSS px. */ width: number };
@@ -13,6 +14,8 @@ type Props = {
   /** CSS px for a pixel of the photo. 0 until the room is known. */
   scale: number;
   source: CanvasImageSource;
+  /** Draws the video that lies there instead of the source. */
+  video?: (view: Matrix) => ReactNode;
   size: Size;
   edit: Edit;
   /** Set while drawing; null moves things. */
@@ -21,6 +24,8 @@ type Props = {
   hiddenId: number | null;
   onCommit: (edit: Edit) => void;
   onEditText: (label: Label) => void;
+  /** Touched where nothing lies. */
+  onTap?: () => void;
   /** While something is drawn or moved, whatever lies over the photo makes way. */
   onHandsOn: (isOn: boolean) => void;
 };
@@ -37,15 +42,17 @@ const MOST_TIMES = 3;
 
 type Held = { item: Item; at: Point; fingers: [Point, Point] | null; moved: boolean };
 
-export default function PhotoStage({ ref, scale, source, size, edit, brush, hiddenId, onCommit, onEditText, onHandsOn }: Props) {
+export default function PhotoStage({ ref, scale, source, video, size, edit, brush, hiddenId, onCommit, onEditText, onTap, onHandsOn }: Props) {
   const { t } = useTranslation("chat");
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const area = useRef<HTMLDivElement>(null);
   const bin = useRef<HTMLDivElement>(null);
   const [stroke, setStroke] = useState<Stroke | null>(null);
   /** The item under the fingers as it is now. */
   const [live, setLive] = useState<Item | null>(null);
   const [isOverBin, setIsOverBin] = useState(false);
   const held = useRef<Held | null>(null);
+  /** The only finger, beside everything and not moved yet. */
+  const tap = useRef<{ x: number; y: number } | null>(null);
   const fingers = useRef(new Map<number, { x: number; y: number }>());
 
   const { look } = edit;
@@ -57,9 +64,11 @@ export default function PhotoStage({ ref, scale, source, size, edit, brush, hidd
     return { ...edit, items: live ? [...items, live] : items, strokes: stroke ? [...edit.strokes, stroke] : edit.strokes };
   }, [edit, hiddenId, live, stroke]);
 
+  const width = crop.width * scale, height = crop.height * scale;
+
   function onPhoto(client: { x: number; y: number }): Point {
-    const area = canvas.current?.getBoundingClientRect();
-    return apply(invert(view), { x: client.x - (area?.left ?? 0), y: client.y - (area?.top ?? 0) });
+    const box = area.current?.getBoundingClientRect();
+    return apply(invert(view), { x: client.x - (box?.left ?? 0), y: client.y - (box?.top ?? 0) });
   }
   const pair = (): [Point, Point] => {
     const [a, b] = Array.from(fingers.current.values());
@@ -88,6 +97,7 @@ export default function PhotoStage({ ref, scale, source, size, edit, brush, hidd
     }
     const known = held.current && (live ?? held.current.item);
     const item = known ?? itemAt(edit.items, at, SLACK / scale, layOut);
+    tap.current = !item && fingers.current.size === 1 ? client : null;
     if (item) hold(item, at, fingers.current.size === 2 ? pair() : null, !!held.current?.moved);
   }
 
@@ -104,6 +114,7 @@ export default function PhotoStage({ ref, scale, source, size, edit, brush, hidd
         return Math.hypot(at.x - last.x, at.y - last.y) * scale >= LINE_STEP ? [...points, at] : points;
       }, now.points) });
     }
+    if (tap.current && Math.hypot(client.x - tap.current.x, client.y - tap.current.y) >= SLOP) tap.current = null;
     const now = held.current;
     if (!now) return;
     if (!now.moved && Math.hypot(client.x - from.x, client.y - from.y) < SLOP) return;
@@ -120,8 +131,8 @@ export default function PhotoStage({ ref, scale, source, size, edit, brush, hidd
     }
     const at = onPhoto(client);
     setLive({ ...now.item, x: now.item.x + at.x - now.at.x, y: now.item.y + at.y - now.at.y });
-    const area = bin.current?.getBoundingClientRect();
-    setIsOverBin(!!area && client.x >= area.left && client.x <= area.right && client.y >= area.top && client.y <= area.bottom);
+    const box = bin.current?.getBoundingClientRect();
+    setIsOverBin(!!box && client.x >= box.left && client.x <= box.right && client.y >= box.top && client.y <= box.bottom);
   }
 
   function handleEnd(e: React.PointerEvent) {
@@ -131,6 +142,8 @@ export default function PhotoStage({ ref, scale, source, size, edit, brush, hidd
       if (e.type === "pointerup") onCommit({ ...edit, strokes: [...edit.strokes, stroke] });
       return setStroke(null);
     }
+    if (tap.current && e.type === "pointerup") onTap?.();
+    tap.current = null;
     const now = held.current;
     if (!now) return;
     const [left] = fingers.current.values();
@@ -148,8 +161,14 @@ export default function PhotoStage({ ref, scale, source, size, edit, brush, hidd
   return (
     <div ref={ref} className="photo-stage" data-drawing={!!brush} onPointerDown={handleDown} onPointerMove={handleMove}
       onPointerUp={handleEnd} onPointerCancel={handleEnd}>
-      {scale > 0 && <PhotoCanvas ref={canvas} source={source} size={size} edit={shown} view={view}
-        width={crop.width * scale} height={crop.height * scale} label={t("photo")} />}
+      {scale > 0 && (
+        <div ref={area} className="photo-area" style={{ width, height }}>
+          {video ? <>
+            {video(view)}
+            <LayerStack size={size} edit={shown} view={view} width={width} height={height} />
+          </> : <PhotoCanvas source={source} size={size} edit={shown} view={view} width={width} height={height} label={t("photo")} />}
+        </div>
+      )}
       {live && (
         <div ref={bin} className="photo-bin" data-over={isOverBin} aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></svg>

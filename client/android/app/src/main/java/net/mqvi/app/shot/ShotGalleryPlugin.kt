@@ -31,6 +31,10 @@ import java.util.UUID
 internal class ShotGalleryPlugin : Plugin(), GalleryPicks.Listener<ShotGalleryPlugin.Picked> {
     class Picked(val file: File, val name: String, val mimeType: String)
     private class TooLarge : IOException("larger than a message takes")
+    private class NoRoom : IOException("no room left on the phone")
+    private companion object {
+        const val SPARE_BYTES = 200L * 1024 * 1024
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var panel: Gallery? = null
@@ -143,11 +147,18 @@ internal class ShotGalleryPlugin : Plugin(), GalleryPicks.Listener<ShotGalleryPl
         try {
             return withContext(Dispatchers.IO) {
                 val resolver = activity.contentResolver
+                val kind = resolver.getType(uri) ?: "application/octet-stream"
+                // The editor makes a video fit; what has to fit here is the phone.
+                val isVideo = kind.startsWith("video/")
+                val most = if (isVideo) activity.cacheDir.usableSpace - SPARE_BYTES else maxBytes
+                fun check(size: Long) {
+                    if (size > most) throw if (isVideo) NoRoom() else TooLarge()
+                }
                 var name = "photo"
                 resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
                     if (it.moveToFirst()) {
                         it.getString(0)?.let { shown -> name = shown }
-                        if (it.getLong(1) > maxBytes) throw TooLarge()
+                        check(it.getLong(1))
                     }
                 }
                 val input = resolver.openInputStream(uri) ?: throw IOException("nothing behind the mark")
@@ -160,12 +171,12 @@ internal class ShotGalleryPlugin : Plugin(), GalleryPicks.Listener<ShotGalleryPl
                             val count = from.read(part)
                             if (count < 0) break
                             all += count
-                            if (all > maxBytes) throw TooLarge()
+                            check(all)
                             to.write(part, 0, count)
                         }
                     }
                 }
-                Picked(file, name, resolver.getType(uri) ?: "application/octet-stream")
+                Picked(file, name, kind)
             }
         } catch (e: Exception) {
             file.delete()
@@ -182,7 +193,11 @@ internal class ShotGalleryPlugin : Plugin(), GalleryPicks.Listener<ShotGalleryPl
 
     override fun onFailed(id: String, cause: Exception) {
         if (cause !is TooLarge) Log.w("ShotGallery", "a marked file could not be read", cause)
-        notifyListeners("galleryFailed", JSObject().put("id", id).put("reason", if (cause is TooLarge) "size" else "unreadable"))
+        notifyListeners("galleryFailed", JSObject().put("id", id).put("reason", when (cause) {
+            is TooLarge -> "size"
+            is NoRoom -> "storage"
+            else -> "unreadable"
+        }))
     }
 
     override fun onUnpicked(id: String) = notifyListeners("galleryUnpicked", JSObject().put("id", id))

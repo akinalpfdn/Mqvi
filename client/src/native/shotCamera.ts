@@ -48,7 +48,7 @@ export function shotFailure(err: unknown): ShotFailure {
   return code === "denied" || code === "blocked" || code === "busy" || code === "storage" ? code : "failed";
 }
 
-function nameOf(mimeType: string, at: Date): string {
+export function nameOfShot(mimeType: string, at: Date): string {
   const digits = (n: number) => String(n).padStart(2, "0");
   const day = `${at.getFullYear()}${digits(at.getMonth() + 1)}${digits(at.getDate())}`;
   const time = `${digits(at.getHours())}${digits(at.getMinutes())}${digits(at.getSeconds())}`;
@@ -61,15 +61,22 @@ export function boxOf(el: HTMLElement): ShotBox {
   return { x: left, y: top, width, height };
 }
 
+type ShotFile = Pick<NativeShot, "path" | "size" | "mimeType"> & { name?: string };
+
+/** Reads a shot into the page. Its file stays on the phone. */
+export async function fileOfShot(shot: ShotFile): Promise<File> {
+  const response = await fetch(Capacitor.convertFileSrc(shot.path));
+  // Status 0: iOS serves files without one (see nativePicker.ts).
+  if (response.status !== 0 && !response.ok) throw new Error(`could not read a shot: ${response.status}`);
+  const blob = await response.blob();
+  if (blob.size !== shot.size) throw new Error("a shot came back cut");
+  return new File([blob], shot.name ?? nameOfShot(shot.mimeType, new Date()), { type: shot.mimeType });
+}
+
 /** Brings a shot into the page and takes its file off the phone, whether that worked or not. */
-export async function readShot(shot: Pick<NativeShot, "path" | "size" | "mimeType"> & { name?: string }): Promise<File> {
+export async function readShot(shot: ShotFile): Promise<File> {
   try {
-    const response = await fetch(Capacitor.convertFileSrc(shot.path));
-    // Status 0: iOS serves files without one (see nativePicker.ts).
-    if (response.status !== 0 && !response.ok) throw new Error(`could not read a shot: ${response.status}`);
-    const blob = await response.blob();
-    if (blob.size !== shot.size) throw new Error("a shot came back cut");
-    return new File([blob], shot.name ?? nameOf(shot.mimeType, new Date()), { type: shot.mimeType });
+    return await fileOfShot(shot);
   } finally {
     void ShotCamera.discard({ path: shot.path }).catch(() => {});
   }

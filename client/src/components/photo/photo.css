@@ -26,6 +26,51 @@
 .photo-stage > video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .photo-stage > p { max-width: 300px; margin: 0; font-size: 15px; line-height: 1.45; text-align: center; }
 .photo-canvas { display: block; }
+.photo-area { position: relative; overflow: hidden; }
+.photo-area > * { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
+.photo-video, .photo-moving { max-width: none; transform-origin: 0 0; }
+.photo-video { object-fit: fill; background: #000; }
+
+.photo-trim {
+  position: absolute;
+  inset: calc(var(--safe-area-inset-top) + 62px) calc(var(--safe-area-inset-right) + 10px) auto calc(var(--safe-area-inset-left) + 10px);
+  width: min(100% - 20px, 560px);
+  margin-inline: auto;
+}
+.photo-trim-row { display: flex; align-items: center; gap: 8px; }
+.photo-frames { position: relative; flex: 1; min-width: 0; height: 44px; margin-inline: 8px; touch-action: none; }
+.photo-frames-row { display: flex; height: 100%; overflow: hidden; border-radius: 8px; background: var(--shot-glass); }
+.photo-frames-row > img { flex: 1; min-width: 0; height: 100%; object-fit: cover; }
+.photo-kept { position: absolute; inset: 0 calc(100% - var(--end)) 0 var(--start); border: 2px solid var(--shot-ink); border-radius: 8px; pointer-events: none; }
+/* What goes is darker. The strip clips nothing here: the shadow would lie over the buttons. */
+.photo-frames::before, .photo-frames::after { content: ""; position: absolute; inset-block: 0; background: rgba(0, 0, 0, .62); pointer-events: none; }
+.photo-frames::before { left: 0; width: var(--start); border-radius: 8px 0 0 8px; }
+.photo-frames::after { left: var(--end); right: 0; border-radius: 0 8px 8px 0; }
+.photo-playhead { --at: 0%; position: absolute; inset-block: -3px; left: var(--at); width: 2px; border-radius: 1px; background: var(--shot-ink); pointer-events: none; }
+.photo-trim-end { position: absolute; inset-block: -4px; width: 36px; margin-left: -18px; z-index: 1; }
+.photo-trim-end[data-end="startMs"] { left: var(--start); }
+.photo-trim-end[data-end="endMs"] { left: var(--end); }
+.photo-trim-end::before { content: ""; position: absolute; inset: 4px 13px; border-radius: 4px; background: var(--shot-ink); }
+.photo-trim-end:focus-visible { outline: none; }
+.photo-trim-end:focus-visible::before { box-shadow: 0 0 0 2px var(--primary); }
+.photo-note { width: fit-content; margin: 8px auto 0; padding: 4px 12px; border-radius: 999px; background: var(--shot-glass); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+.photo-note[data-problem="true"] { background: var(--red); }
+
+.photo-busy {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: #fff;
+  background: rgba(0, 0, 0, .72);
+  font-size: 15px;
+}
+.photo-busy > p { margin: 0; font-variant-numeric: tabular-nums; }
+.photo-busy > .loading-indicator { width: 110px; height: auto; }
 .photo-stage[data-drawing="true"] { cursor: crosshair; }
 
 .photo-top {
@@ -53,7 +98,7 @@
 .photo-panel { background: linear-gradient(transparent, rgba(0, 0, 0, .75) 30%); }
 .photo-panel > *, .photo-foot > * { width: min(100%, 560px); margin-inline: auto; }
 
-.photo-screen[data-hands-on="true"] :is(.photo-top, .photo-foot, .photo-panel) { opacity: 0; pointer-events: none; }
+.photo-screen[data-hands-on="true"] :is(.photo-top, .photo-foot, .photo-panel, .photo-trim) { opacity: 0; pointer-events: none; }
 
 .photo-strip.shot-strip { width: fit-content; max-width: min(100%, 560px); }
 .photo-strip > li { opacity: .7; }
@@ -212,12 +257,12 @@
 .photo-behind { position: absolute; inset: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .photo-top { animation: photo-down .24s cubic-bezier(.2, .75, .2, 1); }
+  .photo-top, .photo-trim { animation: photo-down .24s cubic-bezier(.2, .75, .2, 1); }
   .photo-foot, .photo-panel, .photo-text-foot { animation: photo-up .24s cubic-bezier(.2, .75, .2, 1); }
   .photo-canvas { animation: shot-in .18s ease-out; }
-  .photo-text { animation: shot-in .16s ease-out; }
+  .photo-text, .photo-busy { animation: shot-in .16s ease-out; }
   .photo-bin { animation: vpIn .18s ease-out; transition: scale .16s cubic-bezier(.2, .75, .2, 1), background .16s; }
-  .photo-top, .photo-foot, .photo-panel { transition: opacity .16s; }
+  .photo-top, .photo-foot, .photo-panel, .photo-trim { transition: opacity .16s; }
   .photo-strip > li { transition: opacity .16s, box-shadow .16s; }
   .photo-screen .shot-btn, .photo-chips > button { transition: color .16s, background .16s, scale .12s, opacity .16s; }
   .photo-colours > button::before { transition: scale .18s cubic-bezier(.2, .75, .2, 1); }

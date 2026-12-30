@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useNativePick } from "../../hooks/useNativePick";
 import { useConfirm } from "../../hooks/useConfirm";
+import { hasVideoEdit } from "../../native/videoEdit";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useShotCameraStore, type ShotRequest } from "../../stores/shotCameraStore";
@@ -49,7 +50,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
   const isRinging = useP2PCallStore((s) => !!s.incomingCall);
   const gallery = useShotGallery(request, {
     place: row, isLarge, isCovered: isRecording || isAsking || isRinging, shots: taken.filter((one) => !one.galleryId).length,
-    arriving, onArriving: setArriving, onFile: shot.addFile, onUnpicked: shot.removeFromGallery, onLarge: setIsLarge,
+    arriving, onArriving: setArriving, onMedia: shot.addMedia, onUnpicked: shot.removeFromGallery, onLarge: setIsLarge,
   });
   const [point, setPoint] = useState<{ x: number; y: number; key: number } | null>(null);
   const [isZooming, setIsZooming] = useState(false);
@@ -60,7 +61,6 @@ function ShotScreen({ request }: { request: ShotRequest }) {
   const pullFrom = useRef(0);
   const pickNative = useNativePick();
   const [isPicking, setIsPicking] = useState(false);
-  const files = () => taken.map((one) => one.file);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -83,10 +83,12 @@ function ShotScreen({ request }: { request: ShotRequest }) {
   async function openGallery() {
     if (isPicking) return;
     setIsPicking(true);
-    const picked = await pickNative("media", request.maxBytes, request.maxFiles - taken.length);
+    const { files, videos } = await pickNative("media", request.maxBytes, request.maxFiles - taken.length, hasVideoEdit());
     setIsPicking(false);
     // Another request may have the screen by now.
-    if (picked.length && useShotCameraStore.getState().request === request) finish({ files: [...files(), ...picked], system: false });
+    if (files.length + videos.length && useShotCameraStore.getState().request === request) {
+      finish({ files: [...shot.passOn(), ...files, ...videos], system: false });
+    }
   }
 
   function zoomTo(ratio: number) {
@@ -133,7 +135,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
         onTouchEnd={handleTouchEnd} onTouchCancel={() => { pinch.current = null; tap.current = null; }}>
         {point && <span key={point.key} className="shot-focus" style={{ left: point.x, top: point.y }} onAnimationEnd={() => setPoint(null)} />}
         {trouble && <ShotTrouble trouble={trouble} onRetry={shot.retry} onSettings={shot.openSettings}
-          onSystem={() => finish({ files: files(), system: true })} />}
+          onSystem={() => finish({ files: shot.passOn(), system: true })} />}
       </div>
 
       <header className="shot-top">
@@ -171,7 +173,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
               if (one.galleryId) gallery.drop(one.galleryId);
             }} />
             <button type="button" className="shot-next" disabled={arriving.length > 0} aria-label={t("shotAdd", { count: taken.length })} title={t("shotAdd", { count: taken.length })}
-              onClick={() => finish({ files: files(), system: false })}>
+              onClick={() => finish({ files: shot.passOn(), system: false })}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
               <span aria-hidden="true">{taken.length}</span>
             </button>

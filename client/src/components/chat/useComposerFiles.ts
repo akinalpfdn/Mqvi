@@ -7,6 +7,7 @@ import { useDMStore } from "../../stores/dmStore";
 import { validateFiles } from "../../utils/fileValidation";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { useServerStore, selectServerE2EE } from "../../stores/serverStore";
+import { isPhoneVideo, type Media } from "../../native/videoEdit";
 import { hasShotCamera } from "../../native/shotCamera";
 import { useShotCameraStore } from "../../stores/shotCameraStore";
 import { supportsNativePicker, type PickKind } from "../../utils/nativePicker";
@@ -28,7 +29,7 @@ export function useComposerFiles(closePicker: () => void) {
   const channelE2EE = useServerStore(selectServerE2EE(serverId ?? activeServerId));
   const [files, setFiles] = useState<File[]>([]);
   /** Straight from the camera, to be looked at and worked on first. */
-  const [taken, setTaken] = useState<File[] | null>(null);
+  const [taken, setTaken] = useState<Media[] | null>(null);
   const current = useRef<File[]>([]);
   const replace = useCallback((next: File[]) => {
     current.current = next;
@@ -44,8 +45,10 @@ export function useComposerFiles(closePicker: () => void) {
 
   /** The files of `incoming` that the message still takes, beside `held` more. Says what it refused. */
   const admit = useCallback(
-    (incoming: File[] | FileList, held = 0): File[] => {
-      const { accepted, rejected } = validateFiles(incoming, attachmentLimit);
+    <T extends Media>(incoming: T[], held = 0): T[] => {
+      // The editor makes a phone's own video fit.
+      const { rejected } = validateFiles(incoming.filter((one): one is T & File => !isPhoneVideo(one)), attachmentLimit);
+      const accepted = incoming.filter((one) => isPhoneVideo(one) || !rejected.includes(one));
       notifyRejected(rejected, {
         reason: isEncrypted ? "e2eeSize" : "size",
         maxBytes: attachmentLimit,
@@ -68,7 +71,7 @@ export function useComposerFiles(closePicker: () => void) {
   /** Returns everything the composer holds after it. */
   const acceptFiles = useCallback(
     (incoming: File[] | FileList): File[] => {
-      const admitted = admit(incoming);
+      const admitted = admit(Array.from(incoming));
       if (admitted.length) replace([...current.current, ...admitted]);
       return current.current;
     },
@@ -83,25 +86,27 @@ export function useComposerFiles(closePicker: () => void) {
   }, [addFilesRef, acceptFiles]);
 
   // The one place that decides native-vs-web. Mobile picks through the platform so native code gets
-  // a path it can open; everywhere else keeps the input elements of whoever asks.
-  function bringIn(kind: PickKind, held: number, add: (files: File[]) => void, openInput: () => void) {
-    const room = MAX_ATTACHMENTS_PER_MESSAGE - files.length - held;
-    if (kind === "camera" && hasShotCamera()) {
-      if (room <= 0) return addToast("info", t("shotFull"));
-      void useShotCameraStore.getState().open({ maxFiles: room, maxBytes: attachmentLimit }).then((shot) => {
-        if (shot.files.length > 0) add(shot.files);
-        // The app's own camera does not open: the phone's, as before.
-        if (shot.system) openInput();
-      });
-      return;
-    }
-    if (!supportsNativePicker(kind)) return openInput();
-    void pickNative(kind, attachmentLimit, room).then((picked) => { if (picked.length > 0) add(picked); });
-  }
-
+  // a path it can open; everywhere else keeps the input elements.
   function pickFrom(kind: PickKind, ref: React.RefObject<HTMLInputElement | null>) {
     closePicker();
-    bringIn(kind, 0, kind === "camera" ? setTaken : acceptFiles, () => ref.current?.click());
+    const openInput = () => ref.current?.click();
+    if (kind === "camera") return openCamera(0, setTaken, openInput);
+    if (!supportsNativePicker(kind)) return openInput();
+    void pickNative(kind, attachmentLimit, MAX_ATTACHMENTS_PER_MESSAGE - files.length).then((picked) => {
+      if (picked.files.length > 0) acceptFiles(picked.files);
+    });
+  }
+
+  /** For more beside the `held` ones. `openInput` where only the page itself can ask for the phone's own camera. */
+  function openCamera(held: number, add: (media: Media[]) => void, openInput: () => void) {
+    if (!hasShotCamera()) return openInput();
+    const room = MAX_ATTACHMENTS_PER_MESSAGE - files.length - held;
+    if (room <= 0) return addToast("info", t("shotFull"));
+    void useShotCameraStore.getState().open({ maxFiles: room, maxBytes: attachmentLimit }).then((shot) => {
+      if (shot.files.length > 0) add(shot.files);
+      // The app's own camera does not open: the phone's, as before.
+      if (shot.system) openInput();
+    });
   }
 
   function handlePaste(e: React.ClipboardEvent) {
@@ -144,7 +149,7 @@ export function useComposerFiles(closePicker: () => void) {
     maxFiles: MAX_ATTACHMENTS_PER_MESSAGE - files.length,
     maxBytes: attachmentLimit,
     close: () => setTaken(null),
-    addFromCamera: (held: number, add: (files: File[]) => void, openInput: () => void) => bringIn("camera", held, add, openInput),
+    openCamera,
     admit,
   };
 
