@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
-import { boxOf, readShot, ShotCamera } from "../../native/shotCamera";
+import { boxOf, readPhoneFormat, readShot, ShotCamera } from "../../native/shotCamera";
 import { hasShotGallery, ShotGallery, type GalleryFailure, type GalleryFile } from "../../native/shotGallery";
 import { discardVideos, type Media } from "../../native/videoEdit";
 import type { ShotRequest } from "../../stores/shotCameraStore";
@@ -63,7 +63,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
     const isVideo = mimeType.startsWith("video/");
     try {
       // Read in any case: that takes its file off the phone. A video stays there for the editor.
-      const media: Media = isVideo ? { path, size, name, mimeType, from: "row" } : await readShot(shot);
+      const media: Media = isVideo ? { path, size, name, mimeType, from: "row" } : await readPhoneFormat(shot) ?? await readShot(shot);
       if (!marks.current.has(id)) return discardVideos([media]);
       const limit = pickLimit(mimeType, request, true);
       if (!isVideo && size > limit.maxBytes) {

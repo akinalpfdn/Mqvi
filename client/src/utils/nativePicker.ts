@@ -3,7 +3,7 @@
 
 import { Capacitor } from "@capacitor/core";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
-import { discardFile } from "../native/shotCamera";
+import { discardFile, readPhoneFormat } from "../native/shotCamera";
 import { hasVideoEdit, type Media } from "../native/videoEdit";
 import { isCapacitor } from "./constants";
 import { pickLimit, type FileLimit, type TooLarge } from "./fileLimits";
@@ -128,8 +128,10 @@ async function runPicker(kind: PickKind, maxFiles: number, limit: FileLimit, isW
       continue;
     }
     try {
-      const file = await fileFromNativePath(entry.path, entry.name, entry.mimeType);
+      const jpeg = isWorkedOn ? await readPhoneFormat({ ...entry, path: entry.path }) : null;
+      const file = jpeg ?? await fileFromNativePath(entry.path, entry.name, entry.mimeType);
       media.push(file);
+      if (jpeg) continue;
       // Only a video's picture may have to come from the phone, at the send (attachmentPreview.ts).
       if (isVideo) nativePaths.set(file, entry.path);
       else discardFile(entry.path);

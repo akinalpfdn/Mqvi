@@ -10,7 +10,7 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "ShotCameraPlugin"
     public let jsName = "ShotCamera"
     public let pluginMethods: [CAPPluginMethod] = [
-        "open", "close", "place", "turn", "take", "sound", "record", "stop", "setFlash", "setZoom", "focus", "discard", "openSettings"
+        "open", "close", "place", "turn", "take", "sound", "record", "stop", "setFlash", "setZoom", "focus", "discard", "toJpeg", "openSettings"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     @MainActor private lazy var device: ShotCaptureDevice = {
@@ -21,6 +21,8 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     }()
     @MainActor private lazy var camera = ShotCamera(device: device, call: NativeVoicePlugin.shared.photoScreenCall, listener: self)
     @MainActor private var isShown = false
+    /// The system's question is on the screen.
+    @MainActor private var isAsking = false
     private var observers = [NSObjectProtocol]()
     private let copies = PickedCopies(caches: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0])
 
@@ -33,7 +35,7 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             // The page that asked for the camera is gone.
             center.addObserver(forName: .capacitorDecidePolicyForNavigationAction, object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
-                    guard let self, self.isShown, (note.object as? WKNavigationAction)?.targetFrame?.isMainFrame == true else { return }
+                    guard let self, self.isShown || self.isAsking, (note.object as? WKNavigationAction)?.targetFrame?.isMainFrame == true else { return }
                     self.dismiss()
                 }
             },
@@ -75,18 +77,29 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private struct Refused: Error {}
+
     /// { front, box }. Rejects with blocked (iOS asks once, then only the settings help) or failed.
     @objc func open(_ call: CAPPluginCall) {
         guard let box = CGRect(box: call) else { return call.reject("box is required") }
         Task { @MainActor in
-            guard await AVCaptureDevice.requestAccess(for: .video) else {
-                return call.reject("Camera permission denied", "blocked")
-            }
             guard let webView = self.bridge?.webView else { return call.reject("No page", "failed") }
-            self.isShown = true
-            self.device.show(under: webView, box: box)
             await self.camera.setVisible(UIApplication.shared.applicationState != .background)
-            await self.answer(call) { try await self.camera.open(front: call.getBool("front") ?? false) }
+            do {
+                try await self.camera.open(front: call.getBool("front") ?? false, admit: {
+                    self.isAsking = true
+                    defer { self.isAsking = false }
+                    guard await AVCaptureDevice.requestAccess(for: .video) else { throw Refused() }
+                }, show: {
+                    self.isShown = true
+                    self.device.show(under: webView, box: box)
+                })
+                call.resolve()
+            } catch is Refused {
+                call.reject("Camera permission denied", "blocked")
+            } catch {
+                call.reject("Camera unavailable: \(error.localizedDescription)", "failed")
+            }
         }
     }
 
@@ -190,6 +203,21 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             try? FileManager.default.removeItem(at: file)
         }
         call.resolve()
+    }
+
+    /// { path, maxPixels }: a picture as a JPEG in a file of ours, no larger. { path, size, mimeType }
+    @objc func toJpeg(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), let maxPixels = call.getInt("maxPixels"),
+              let source = path.hasPrefix("file:") ? URL(string: path) : URL(fileURLWithPath: path) else { return call.reject("path and maxPixels are required") }
+        Task.detached(priority: .userInitiated) {
+            do {
+                let file = try PictureJpeg.write(source, into: ShotCaptureDevice.folder, maxPixels: maxPixels)
+                let size = try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int ?? 0
+                call.resolve(["path": file.path, "size": size, "mimeType": "image/jpeg"])
+            } catch {
+                call.reject("No JPEG: \(error.localizedDescription)", "failed")
+            }
+        }
     }
 
     @objc func openSettings(_ call: CAPPluginCall) {

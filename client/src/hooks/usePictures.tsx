@@ -8,7 +8,7 @@ import { finishMedia, NotFinished } from "../components/photo/finishItems";
 import ContextMenu from "../components/shared/ContextMenu";
 import PhoneActionSheet from "../components/shared/PhoneActionSheet";
 import { hasShotCamera } from "../native/shotCamera";
-import { discardVideos, isPhoneVideo, VideoEdit, type Media } from "../native/videoEdit";
+import { discardVideos, isPhoneVideo, type Media } from "../native/videoEdit";
 import { useToastStore } from "../stores/toastStore";
 import { useUIStore } from "../stores/uiStore";
 import { MAX_FILE_SIZE } from "../utils/constants";
@@ -56,16 +56,18 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
   const isGone = useRef(false);
   useEffect(() => {
     isGone.current = false;
-    return () => { isGone.current = true; };
+    return () => {
+      isGone.current = true;
+      stopper.current?.abort();
+    };
   }, []);
-  const isStopped = useRef(false);
+  const stopper = useRef<AbortController | null>(null);
   /** From 0 to 1 while a video is made ready. */
   const [part, setPart] = useState<number | null>(null);
   const takesVideos = accept.includes("video/");
   const isWanted = (one: Media) => mayBecome(accept, one);
   function stop() {
-    isStopped.current = true;
-    void VideoEdit.cancel().catch(() => {});
+    stopper.current?.abort();
   }
   useBackHandler(stop, part !== null);
 
@@ -80,10 +82,10 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
       discardVideos(brought.filter((one) => !isWanted(one)));
       notifyRejected(brought.filter((one) => !isWanted(one)), { reason: "type" });
       if (!media.length) return;
-      isStopped.current = false;
+      const { signal } = (stopper.current = new AbortController());
       const onPart = media.some(isPhoneVideo) ? setPart : () => {};
       onPart(0);
-      const files = await finishMedia(media, { maxBytes, onPart, isStopped: () => isStopped.current });
+      const files = await finishMedia(media, { maxBytes, onPart, signal });
       const { accepted, rejected } = partitionFiles(files, (file) => takes(accept, file.type));
       notifyRejected(rejected, { reason: "type" });
       if (accepted.length) onFiles(accepted);

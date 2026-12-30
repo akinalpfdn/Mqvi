@@ -48,7 +48,7 @@ final class ShotCaptureDevice: NSObject, ShotCameraDevice {
 
     private let work = DispatchQueue(label: "net.mqvi.shot.session", qos: .userInitiated)
     private let recorder = ShotRecorder()
-    private let microphone = ShotMicrophone()
+    private lazy var microphone = ShotMicrophone(inCall: { [weak self] in self?.inCall() ?? false })
     private let motion = CMMotionManager()
     private var tilt = 0
     private var current: Capture?
@@ -382,7 +382,7 @@ final class ShotCaptureDevice: NSObject, ShotCameraDevice {
         let file = try file("mp4")
         let hears = sound ? await microphone.start(recorder) : false
         guard current === camera, !isBlocked else {
-            microphone.stop(inCall: inCall())
+            microphone.stop()
             throw Unavailable()
         }
         isRecording = true
@@ -398,7 +398,7 @@ final class ShotCaptureDevice: NSObject, ShotCameraDevice {
                     if let self {
                         self.isRecording = false
                         self.applyTorch()
-                        self.microphone.stop(inCall: self.inCall())
+                        self.microphone.stop()
                     }
                     ended(shot, ending)
                 }

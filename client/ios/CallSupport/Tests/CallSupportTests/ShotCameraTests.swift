@@ -137,6 +137,38 @@ final class ShotCameraTests: XCTestCase {
         try await camera.close()
     }
 
+    func testShouldNotOpenForAScreenThatWentWhileTheUserWasAsked() async throws {
+        let (camera, world) = make()
+        let question = Gate()
+        question.close()
+        var isShown = false
+        let opening = Task { try await camera.open(front: false, admit: { await question.pass() }, show: { isShown = true }) }
+        await settle()
+        try await camera.close()
+        question.open()
+        let result = await opening.result
+        XCTAssertThrowsError(try result.get())
+        XCTAssertTrue(world.made.isEmpty)
+        XCTAssertFalse(world.lent)
+        XCTAssertFalse(isShown)
+    }
+
+    func testShouldOpenOnlyForTheLastOfTwoThatAsked() async throws {
+        let (camera, world) = make()
+        let question = Gate()
+        question.close()
+        let first = Task { try await camera.open(front: false, admit: { await question.pass() }) }
+        await settle()
+        try await camera.close()
+        let second = Task { try await camera.open(front: true, admit: { await question.pass() }) }
+        await settle()
+        question.open()
+        let results = (await first.result, await second.result)
+        XCTAssertThrowsError(try results.0.get())
+        XCTAssertNoThrow(try results.1.get())
+        XCTAssertEqual(world.live.map(\.front), [true])
+    }
+
     func testShouldLeaveNothingOpenWhenItIsClosedWhileOpening() async throws {
         let (camera, world) = make()
         world.opening.close()

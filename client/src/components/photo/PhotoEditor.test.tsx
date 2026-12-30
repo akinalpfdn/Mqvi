@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../native/shotCamera", async (load) => ({ ...await load<typeof import("../../native/shotCamera")>(), hasShotCamera: () => true }));
-const files = vi.hoisted(() => ({ openPhoto: vi.fn(), finishPhoto: vi.fn() }));
+const files = vi.hoisted(() => ({ openPhoto: vi.fn(), finishPhoto: vi.fn(), withoutPlace: vi.fn(async (file: File) => file) }));
 vi.mock("../../utils/photoFile", () => files);
 const phone = vi.hoisted(() => ({
   probe: vi.fn(), render: vi.fn(), addFrame: vi.fn<(frame: { ms: number }) => Promise<{ path: string }>>(async () => ({ path: "/shots/cat.frames" })), copy: vi.fn(), cancel: vi.fn(), discard: vi.fn(), progress: undefined as undefined | ((event: { part: number }) => void), read: [] as string[],
@@ -391,6 +391,60 @@ describe("a video of the phone", () => {
     expect(phone.discard.mock.calls.slice(1)).toEqual([[{ path: "/shots/2.mp4" }], [{ path: "content://3" }]]);
   });
 
+  describe("in two conversations at once", () => {
+    const other = { channelId: "other", channelName: "random" };
+    /** The first is being written, the second waits behind it. */
+    async function both() {
+      phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+      const done: ((made: unknown) => void)[] = [];
+      phone.render.mockImplementation(() => new Promise((resolve) => { done.push(resolve); }));
+      const sendOther = vi.fn<ChatContextValue["sendMessage"]>().mockResolvedValue(true);
+      const { go } = await shoot({ files: [film({ path: "/shots/1.mp4" })] });
+      await press("Send");
+      await go({ ...other, sendMessage: sendOther });
+      openCamera.mockResolvedValueOnce({ files: [film({ path: "/shots/2.mp4", name: "video-2.mp4" })], system: false });
+      await press("Attach file");
+      await press("Camera");
+      await press("Send");
+      const finish = async (at: number) => { await act(async () => done[at]({ path: "/shots/made.mp4", size: 4, mimeType: "video/mp4" })); await settle(); };
+      return { go, sendOther, finish, rendered: () => phone.render.mock.calls.map(([made]) => made.path) };
+    }
+
+    it("should make one after the other, since the phone drops an earlier one for a later", async () => {
+      const { sendOther, finish, rendered } = await both();
+      expect(rendered()).toEqual(["/shots/1.mp4"]);
+      // How far the first is says nothing about the second.
+      await act(async () => phone.progress!({ part: 0.5 }));
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+      await finish(0);
+      expect(sentFiles()).toEqual([["video-1.mp4"]]);
+      expect(rendered()).toEqual(["/shots/1.mp4", "/shots/2.mp4"]);
+      await finish(1);
+      expect(sendOther.mock.calls.map(([, sent]) => sent?.map((file) => file.name))).toEqual([["video-2.mp4"]]);
+    });
+
+    it("should stop only the one whose Cancel is pressed", async () => {
+      const { sendOther, finish, rendered } = await both();
+      fireEvent.click(within(screen.getByRole("progressbar")).getByRole("button", { name: "Cancel" }));
+      await settle();
+      expect(phone.cancel).not.toHaveBeenCalled();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      await finish(0);
+      expect(sentFiles()).toEqual([["video-1.mp4"]]);
+      expect(rendered()).toEqual(["/shots/1.mp4"]);
+      expect(sendOther).not.toHaveBeenCalled();
+    });
+
+    it("should say so when the phone gives one up that nobody stopped", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+      phone.render.mockRejectedValue({ code: "cancelled" });
+      await shoot({ files: [film()] });
+      await press("Send");
+      expect(toasts()).toHaveLength(1);
+    });
+  });
+
   it("should look at every video before it goes, also one that was not opened yet", async () => {
     let answer!: (value: unknown) => void;
     phone.probe.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValue({ ...facts, isPlain: false });
@@ -718,6 +772,24 @@ describe("when the user goes to another conversation", () => {
     await settle();
     expect(sentFiles()).toEqual([["done.jpg"]]);
     expect(editor()).toBeNull();
+  });
+
+  it("should give back the edits, not only the finished files, when the send fails meanwhile", async () => {
+    let answer!: (ok: boolean) => void;
+    sendMessage.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const { go } = await shoot({ files: [photo("a.jpg")] });
+    await press("Draw");
+    await drag([100, 100], [200, 300]);
+    await press("Done");
+    await press("Send");
+    await go(other);
+    await act(async () => answer(false));
+    await settle();
+    await go();
+    await press("Undo");
+    expect(button("Redo")).toBeEnabled();
+    files.finishPhoto.mockClear();
+    expect((await sentEdits())["a.jpg"].strokes).toEqual([]);
   });
 
   it("should forget everything at sign-out", async () => {

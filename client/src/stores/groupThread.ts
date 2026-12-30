@@ -163,9 +163,9 @@ export function groupThread(target: GroupTarget, owner: string) {
     };
   }
 
-  /** The server's answer; nothing when the thread is closed or no longer the user's. */
+  /** The server's answer; nothing when the user is no longer in the group. What was on its way goes out also after the thread is closed. */
   async function post(text: string, files: File[], reply?: string, upload?: UploadOptions, sticker?: string) {
-    if (!mounted || !active()) return undefined;
+    if (!active()) return undefined;
     // The same send again keeps its nonce: the answer to the first may only have been lost.
     if (!last || last.text !== text || last.reply !== reply || last.sticker !== sticker ||
         last.files.length !== files.length || files.some((f, i) => f !== last?.files[i])) {

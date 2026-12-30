@@ -13,10 +13,17 @@ final class ShotMicrophone: @unchecked Sendable {
         return session.masterClock ?? CMClockGetHostTimeClock()
     }
 
-    /// False when there is no sound to be had; the video goes without.
+    /// Asked on `queue`, right before the audio session is touched: a call can begin at any time.
+    private let inCall: @MainActor () -> Bool
+    private var isTaken: Bool { DispatchQueue.main.sync { MainActor.assumeIsolated { inCall() } } }
+
+    init(inCall: @escaping @MainActor () -> Bool) { self.inCall = inCall }
+
+    /// False when there is no sound to be had, or a call has it; the video goes without.
     func start(_ recorder: ShotRecorder) async -> Bool {
         await withCheckedContinuation { done in
             queue.async { [self] in
+                guard !isTaken else { return done.resume(returning: false) }
                 do {
                     let audio = AVAudioSession.sharedInstance()
                     try audio.setCategory(.playAndRecord, mode: .videoRecording, options: [.defaultToSpeaker, .allowBluetoothA2DP])
@@ -43,13 +50,13 @@ final class ShotMicrophone: @unchecked Sendable {
         }
     }
 
-    /// `inCall`: a call has the audio session now, so it is left as it is.
-    func stop(inCall: Bool) {
+    /// The audio session is left as it is when a call has it by then.
+    func stop() {
         queue.async { [self] in
             guard isOn else { return }
             isOn = false
             session.stopRunning()
-            guard !inCall else { return }
+            guard !isTaken else { return }
             do {
                 try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
                 try VoiceAudioConfiguration.configure(AVAudioSession.sharedInstance())

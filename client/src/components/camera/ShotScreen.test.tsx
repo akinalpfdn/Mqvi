@@ -422,6 +422,17 @@ describe("during a call", () => {
     expect(plugin.take).toHaveBeenCalledTimes(1);
   });
 
+  it("should end a recording that a call came before: its stop was not heard", async () => {
+    let begin!: () => void;
+    plugin.record.mockReturnValueOnce(new Promise<void>((resolve) => { begin = resolve; }));
+    await open();
+    await hold();
+    act(() => useVoiceStore.setState({ currentVoiceChannelId: "c" }));
+    plugin.stop.mockClear();
+    await act(async () => begin());
+    expect(plugin.stop).toHaveBeenCalledTimes(1);
+  });
+
   it("should end a recording when a call starts", async () => {
     await open();
     await hold();

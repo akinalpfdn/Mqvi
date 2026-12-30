@@ -9,7 +9,7 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
-import { usePhotoSessionStore } from "../../stores/photoSessionStore";
+import { discardSession, usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -298,19 +298,21 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     if (!isOwner()) return;
     const before = inFlight.current;
     const attachments = acceptFiles(photos).filter((file) => !before?.files.includes(file));
-    const { change, close } = usePhotoSessionStore.getState();
+    const { change, take, putBack } = usePhotoSessionStore.getState();
     // Refused, and said so: nothing to send, and they stay in the editor.
-    if (!photos.some((photo) => attachments.includes(photo))) return change(identity, () => ({ part: null }));
-    close(identity);
+    if (!photos.some((photo) => attachments.includes(photo))) return change(identity, () => ({ part: null, stopper: null }));
+    const session = take(identity);
     const reply = before?.reply === replyingTo?.id ? undefined : replyingTo?.id;
     inOrder(async () => {
-      if (!isOwner()) return;
+      if (!isOwner()) return session && discardSession(session);
       // By now the text of what went before is gone from it.
       const kept = draftId ? useMobileStore.getState().drafts[draftId] : undefined;
       const { text, mentions: named } = draftId ? kept ?? NOTHING_WRITTEN : localNow.current;
       const isSent = await submit(mentionsToTokens(text, named).trim(), attachments, { text, draftIdentity: kept?.identity, reply });
-      // Nobody holds them any more.
-      if (!isSent && isGone.current && isOwner()) usePhotoSessionStore.getState().add(identity, attachments);
+      if (!session) return;
+      // The composer that held the files is gone: back to where they came from, with every step.
+      if (!isSent && isGone.current && isOwner()) putBack(identity, session);
+      else discardSession(session);
     });
   }
 

@@ -4,6 +4,7 @@
  */
 
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import { MOST_CANVAS_PIXELS } from "../utils/openPicture";
 
 export type ShotBox = { x: number; y: number; width: number; height: number };
 export type Flash = "off" | "auto" | "on";
@@ -31,6 +32,8 @@ type ShotCameraPlugin = {
   setZoom(options: { ratio: number }): Promise<void>;
   focus(options: { x: number; y: number }): Promise<void>;
   discard(options: { path: string }): Promise<void>;
+  /** A picture as a JPEG in a file of ours, upright and without what the camera wrote about the place. */
+  toJpeg(options: { path: string; maxPixels: number }): Promise<{ path: string; size: number; mimeType: string }>;
   openSettings(): Promise<void>;
   addListener(event: "shotState", handler: (event: ShotState) => void): Promise<PluginListenerHandle>;
   addListener(event: "shotRecorded", handler: (event: { shot?: NativeShot; ending: Ending }) => void): Promise<PluginListenerHandle>;
@@ -85,5 +88,25 @@ export async function readShot(shot: ShotFile): Promise<File> {
     return await fileOfShot(shot);
   } finally {
     discardFile(shot.path);
+  }
+}
+
+/** Android's web view opens none of these, and Safari only from iOS 17 on. */
+const PHONE_FORMAT = /^image\/hei[cf]/i;
+
+/**
+ * Brings a picture that is worked on into the page, as a JPEG when it is in a phone's own format, and takes its file off the
+ * phone. Null when it is in no such format, or the phone could not change it.
+ */
+export async function readPhoneFormat({ path, name, mimeType }: { path: string; name: string; mimeType: string }): Promise<File | null> {
+  if (!PHONE_FORMAT.test(mimeType)) return null;
+  try {
+    const made = await ShotCamera.toJpeg({ path, maxPixels: MOST_CANVAS_PIXELS });
+    const file = await readShot({ ...made, name: `${name.replace(/\.[^.]*$/, "")}.jpg` });
+    discardFile(path);
+    return file;
+  } catch (err) {
+    console.error("[shotCamera] a picture could not be made a JPEG, it stays as it is:", err);
+    return null;
   }
 }

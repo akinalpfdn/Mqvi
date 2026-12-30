@@ -22,7 +22,7 @@ function board() {
     rotate: (r: number) => mul([Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0]),
     drawImage: (what: { name?: string }, x = 0, y = 0, w = 0, h = 0) => drawn.push(`${what.name ?? "sheet"}@${at(x, y)}>${at(x + w, y + h)}`),
     stroke: vi.fn(function (this: void) { drawn.push(`line ${ctx.strokeStyle} ${ctx.globalAlpha} ${ctx.globalCompositeOperation}`); }),
-    beginPath: () => {}, roundRect: () => {}, fill: () => drawn.push(`plate ${ctx.fillStyle} ${ctx.globalAlpha}`),
+    beginPath: () => {}, moveTo: () => {}, arcTo: () => {}, closePath: () => {}, fill: () => drawn.push(`plate ${ctx.fillStyle} ${ctx.globalAlpha}`),
     fillText: (text: string) => drawn.push(`"${text}" ${ctx.fillStyle}`),
   };
   return { drawn, ctx: ctx as unknown as CanvasRenderingContext2D };
@@ -107,6 +107,40 @@ describe("what a camera writes into a photo", () => {
     const again = await read(withoutMetadata(new Uint8Array([...out].map((c) => c.charCodeAt(0)))));
     expect(again).toBe(out);
     expect(out.charCodeAt(out.indexOf("Exif") + 25)).toBe(6);
+  });
+
+  const tiff = (orientation: number) => exif.slice(6).map((byte, i) => (i === 19 ? orientation : byte));
+  const u32 = (n: number) => [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const chunk = (name: string, body: number[]) => [...u32(body.length), ...text(name), ...body, 1, 2, 3, 4];
+  const png = (...more: number[][]) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...chunk("IHDR", [1]), ...more.flat(), ...chunk("IDAT", [5, 6]), ...chunk("IEND", [])]);
+  const le32 = (n: number) => u32(n).reverse();
+  const part = (name: string, body: number[]) => [...text(name), ...le32(body.length), ...body, ...(body.length % 2 ? [0] : [])];
+  function webp(flags: number, ...parts: number[][]) {
+    const body = [...text("WEBP"), ...part("VP8X", [flags, 0, 0, 0, 0, 0, 0, 0, 0, 0]), ...parts.flat()];
+    return new Uint8Array([...text("RIFF"), ...le32(body.length), ...body]);
+  }
+
+  it("should be taken out of a PNG", async () => {
+    const out = withoutMetadata(png(chunk("iCCP", text("colours")), chunk("eXIf", tiff(1)), chunk("iTXt", text("xmp GPS")), chunk("tIME", [1])));
+    expect(out?.type).toBe("image/png");
+    expect(await read(out)).toBe(String.fromCharCode(...png(chunk("iCCP", text("colours")))));
+  });
+
+  it("should be taken out of a WebP, with the marks that say it is there", async () => {
+    const out = withoutMetadata(webp(0x1c, part("VP8L", [7, 8, 9]), part("EXIF", tiff(1)), part("XMP ", text("GPS"))));
+    expect(out?.type).toBe("image/webp");
+    expect(await read(out)).toBe(String.fromCharCode(...webp(0x10, part("VP8L", [7, 8, 9]))));
+  });
+
+  it("should be drawn anew when it says which way up the picture is, but for one that moves", () => {
+    expect(withoutMetadata(png(chunk("eXIf", tiff(6))))).toBeNull();
+    expect(withoutMetadata(webp(0x08, part("VP8L", [7]), part("EXIF", tiff(6))))).toBeNull();
+    expect(withoutMetadata(webp(0x0a, part("ANMF", [7]), part("EXIF", tiff(6))))).not.toBeNull();
+  });
+
+  it("should not trust a file that is cut off", () => {
+    expect(withoutMetadata(png().slice(0, -6))).toBeNull();
+    expect(withoutMetadata(webp(0, part("VP8L", [7, 8])).slice(0, -3))).toBeNull();
   });
 
   it("should leave alone what is no whole JPEG", () => {

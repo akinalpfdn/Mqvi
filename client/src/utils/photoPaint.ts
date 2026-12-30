@@ -21,7 +21,8 @@ export function wrapLines(text: string, most: number, widthOf: (part: string) =>
   const lines: string[] = [];
   for (const paragraph of text.split("\n")) {
     let line = "";
-    for (const word of paragraph.split(/(?<=\s)/)) {
+    // Each word with the spaces behind it.
+    for (const word of paragraph.match(/\S+\s*|\s+/g) ?? []) {
       if (widthOf((line + word).trimEnd()) <= most) {
         line += word;
         continue;
@@ -77,15 +78,26 @@ function paintStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[]) {
   ctx.globalAlpha = 1;
 }
 
+/** Around the middle. */
+function fillRound(ctx: CanvasRenderingContext2D, width: number, height: number, radius: number) {
+  const right = width / 2, bottom = height / 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -bottom);
+  ctx.arcTo(right, -bottom, right, bottom, radius);
+  ctx.arcTo(right, bottom, -right, bottom, radius);
+  ctx.arcTo(-right, bottom, -right, -bottom, radius);
+  ctx.arcTo(-right, -bottom, right, -bottom, radius);
+  ctx.closePath();
+  ctx.fill();
+}
+
 function paintLabel(ctx: CanvasRenderingContext2D, label: Label) {
   const { lines, width, height } = layOut(label);
   const pad = { x: label.size * PADDING.x, y: label.size * PADDING.y };
   if (label.backdrop !== "none") {
     ctx.globalAlpha = label.backdrop === "soft" ? 0.55 : 1;
     ctx.fillStyle = label.backdrop === "soft" ? (readableOn(label.color) === "#ffffff" ? "#ffffff" : "#000000") : label.color;
-    ctx.beginPath();
-    ctx.roundRect(-width / 2, -height / 2, width, height, label.size * 0.3);
-    ctx.fill();
+    fillRound(ctx, width, height, label.size * 0.3);
     ctx.globalAlpha = 1;
   }
   ctx.font = fontOf(label);

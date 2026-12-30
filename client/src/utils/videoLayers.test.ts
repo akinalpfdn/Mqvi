@@ -67,7 +67,7 @@ describe("a moving sticker on a video", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
   it("should go over frame by frame, once for all of its places and tries", async () => {
-    const making = { frames, isStopped: () => false };
+    const making = { frames, signal: new AbortController().signal };
     const { layers } = await videoJob(video, facts, edit(cat(1), cat(2, { scale: 2 })), plan, making);
     await videoJob(video, facts, edit(cat(1)), plan, making);
     expect(phone.addFrame.mock.calls.map(([frame]) => [frame.path, frame.ms])).toEqual([[undefined, 100], ["/shots/1.frames", 100], ["/shots/1.frames", 100]]);
@@ -75,8 +75,9 @@ describe("a moving sticker on a video", () => {
   });
 
   it("should end between two frames when it is stopped, leave nothing, and be made again the next time", async () => {
-    let asked = 0;
-    await expect(videoJob(video, facts, edit(cat(1)), plan, { frames, isStopped: () => ++asked > 2 })).rejects.toThrow("stopped");
+    const stopper = new AbortController();
+    phone.addFrame.mockImplementationOnce(async () => { stopper.abort(); return { path: "/shots/1.frames" }; });
+    await expect(videoJob(video, facts, edit(cat(1)), plan, { frames, signal: stopper.signal })).rejects.toThrow("stopped");
     expect(phone.addFrame).toHaveBeenCalledTimes(1);
     expect(phone.discard).toHaveBeenCalledWith({ path: "/shots/1.frames" });
     expect(frames.size).toBe(0);

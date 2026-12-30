@@ -32,7 +32,8 @@ export type PhotoSession = {
   nextId: number;
   /** From 0 to 1 while the files are made. */
   part: number | null;
-  isStopped: boolean;
+  /** Stops that. */
+  stopper: AbortController | null;
   frames: StickerFrames;
   /** Each sticker is fetched once, so that its places share one file. */
   stickers: Map<string, Promise<StampPicture>>;
@@ -44,8 +45,11 @@ type PhotoSessionState = {
   add: (key: string, media: Media[]) => void;
   change: (key: string, by: (session: PhotoSession) => Partial<PhotoSession>) => void;
   remove: (key: string, id: number) => void;
-  /** Sent, or left. */
+  /** Left. */
   close: (key: string) => void;
+  /** For a send: whoever takes it puts it back or discards it. */
+  take: (key: string) => PhotoSession | undefined;
+  putBack: (key: string, session: PhotoSession) => void;
 };
 
 export const newItem = (media: Media, id: number): PhotoItem => ({
@@ -57,7 +61,9 @@ export function discardFrames(frames: StickerFrames) {
   frames.clear();
 }
 
-function discard({ items, frames }: PhotoSession) {
+/** Its files are needed no more. */
+export function discardSession({ items, frames, stopper }: PhotoSession) {
+  stopper?.abort();
   discardVideos(items.map((item) => item.media));
   discardFrames(frames);
 }
@@ -66,7 +72,7 @@ export const usePhotoSessionStore = create<PhotoSessionState>((set, get) => ({
   sessions: {},
   add: (key, media) => {
     if (!media.length) return;
-    const before = get().sessions[key] ?? { items: [], currentId: 0, nextId: 0, part: null, isStopped: false, frames: new Map(), stickers: new Map() };
+    const before = get().sessions[key] ?? { items: [], currentId: 0, nextId: 0, part: null, stopper: null, frames: new Map(), stickers: new Map() };
     const made = media.map((one, i) => newItem(one, before.nextId + i));
     const session = { ...before, items: [...before.items, ...made], currentId: made[0].id, nextId: before.nextId + made.length };
     set(({ sessions }) => ({ sessions: { ...sessions, [key]: session } }));
@@ -85,11 +91,25 @@ export const usePhotoSessionStore = create<PhotoSessionState>((set, get) => ({
     get().change(key, () => ({ items, currentId: id === session.currentId ? (items[at] ?? items.at(-1))?.id ?? -1 : session.currentId }));
   },
   close: (key) => {
-    const session = get().sessions[key];
-    if (!session) return;
-    set(({ sessions }) => ({ sessions: Object.fromEntries(Object.entries(sessions).filter(([one]) => one !== key)) }));
-    discard(session);
+    const session = get().take(key);
+    if (session) discardSession(session);
   },
+  take: (key) => {
+    const session = get().sessions[key];
+    if (session) set(({ sessions }) => ({ sessions: Object.fromEntries(Object.entries(sessions).filter(([one]) => one !== key)) }));
+    return session;
+  },
+  putBack: (key, session) => set(({ sessions }) => {
+    const back = { ...session, part: null, stopper: null };
+    const newer = sessions[key];
+    if (!newer) return { sessions: { ...sessions, [key]: back } };
+    // Something was begun here meanwhile: one session with both, and numbers that do not meet.
+    const items = newer.items.map((item) => ({ ...item, id: item.id + back.nextId }));
+    return { sessions: { ...sessions, [key]: {
+      ...newer, items: [...back.items, ...items], currentId: newer.currentId + back.nextId, nextId: newer.nextId + back.nextId,
+      frames: new Map([...back.frames, ...newer.frames]), stickers: new Map([...back.stickers, ...newer.stickers]),
+    } } };
+  }),
 }));
 
 /** The account signs out. */

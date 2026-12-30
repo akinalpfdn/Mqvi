@@ -21,7 +21,7 @@ Tap the **camera** in the message box, or **attach** → **Camera** or **Gallery
 - Before anything is sent you can **crop, turn, draw, write** and add **emoji and stickers**. Videos can also be **shortened** and **muted**.
 - Write a **caption** at the bottom, then send.
 
-A large video is made smaller until it fits. The place where a photo or video was taken is removed before it is sent. To send something exactly as it is, choose **attach** → **Files**.
+A large video is made smaller until it fits. The place where a photo or video was taken is removed before it is sent; only one that the editor cannot open goes out unchanged, and the editor tells you. To send something exactly as it is, choose **attach** → **Files**.
 
 ## View files inline
 

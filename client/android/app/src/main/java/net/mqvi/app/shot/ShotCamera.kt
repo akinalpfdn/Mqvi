@@ -66,6 +66,7 @@ internal class ShotCamera<T : Any>(
     }
 
     private var isOpen = false
+    private var lastWish = 0
     private var visible = true
     private var front = false
     private var stale = false
@@ -79,9 +80,17 @@ internal class ShotCamera<T : Any>(
     private var recorded = CompletableDeferred<Unit>().apply { complete(Unit) }
     private val turn = Mutex()
 
-    /** Throws when the camera cannot be opened. Closed meanwhile, it simply returns. */
-    suspend fun open(front: Boolean) {
+    /**
+     * [admit] asks whoever has to allow it, which can take as long as the user likes, and throws when they do not. [show]
+     * comes after that. Throws when the camera cannot be opened, and when it is not wanted any more once it is allowed.
+     * Closed while the camera opens, it simply returns.
+     */
+    suspend fun open(front: Boolean, admit: suspend () -> Unit = {}, show: () -> Unit = {}) {
+        val wish = ++lastWish
+        admit()
+        check(wish == lastWish) { "Not wanted any more" }
         isOpen = true
+        show()
         this.front = front
         failed = null
         settle()
@@ -90,6 +99,7 @@ internal class ShotCamera<T : Any>(
 
     /** Returns when the camera is free and the call has its own back. Throws when it did not get it. */
     suspend fun close() {
+        lastWish++
         isOpen = false
         settle()
         lostCall?.let {

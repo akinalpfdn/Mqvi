@@ -142,6 +142,22 @@ describe("group DM reconciliation", () => {
     }
   });
 
+  it("sends what was on its way when the thread was closed, but nothing to a group the user is no longer in", async () => {
+    list.mockResolvedValueOnce(page).mockResolvedValueOnce({ success: true, data: { items: [] } });
+    history.mockResolvedValue({ success: true, data: snapshot });
+    const post = vi.mocked(sendGroupMessage).mockReset().mockResolvedValue({ success: true });
+    state().ready(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const thread = groupThread(target, "u");
+    thread.mount()();
+    expect(await thread.send("late")).toBe(true);
+    expect(post).toHaveBeenCalledTimes(1);
+    state().invalidate();
+    await vi.advanceTimersByTimeAsync(80);
+    expect(await thread.send("later")).toBe(false);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it("gives each sticker its own nonce, and the same one only to a repeat of the same send", async () => {
     list.mockResolvedValue(page);
     history.mockResolvedValue({ success: true, data: snapshot });

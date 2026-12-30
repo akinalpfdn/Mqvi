@@ -1,15 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { pickMedia, pickFiles, pickImages, discard, convertFileSrc, getPlatform } = vi.hoisted(() => ({
+const { pickMedia, pickFiles, pickImages, discard, toJpeg, convertFileSrc, getPlatform } = vi.hoisted(() => ({
   pickMedia: vi.fn(),
   pickFiles: vi.fn(),
   pickImages: vi.fn(),
   discard: vi.fn(async () => {}),
+  toJpeg: vi.fn(),
   convertFileSrc: vi.fn((path: string) => `capacitor://localhost/_capacitor_file_${path}`),
   getPlatform: vi.fn(() => "ios"),
 }));
 
-vi.mock("@capacitor/core", () => ({ Capacitor: { convertFileSrc, getPlatform, isNativePlatform: () => true, isPluginAvailable: () => true }, registerPlugin: () => ({ discard }) }));
+vi.mock("@capacitor/core", () => ({ Capacitor: { convertFileSrc, getPlatform, isNativePlatform: () => true, isPluginAvailable: () => true }, registerPlugin: () => ({ discard, toJpeg }) }));
 vi.mock("@capawesome/capacitor-file-picker", () => ({ FilePicker: { pickMedia, pickFiles, pickImages } }));
 vi.mock("./constants", () => ({ isCapacitor: () => true, MAX_FILE_SIZE: 100 * 1024 * 1024 }));
 
@@ -105,6 +106,21 @@ describe("pickNative", () => {
     fetchReturns(0, 3);
     await pickNative("media", 10, { maxBytes: 100 });
     expect(gone()).toEqual(["file:///caches/a.heic"]);
+  });
+
+  it("should bring a phone's own format as a JPEG where it is worked on, and as it is if the phone cannot make one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    pickMedia.mockResolvedValue({ files: [entry("a.HEIC", "image/heic")] });
+    fetchReturns(0, 3);
+    toJpeg.mockResolvedValueOnce({ path: "/shots/a.jpg", size: 3, mimeType: "image/jpeg" });
+    const made = (await pickNative("media", 10, { maxBytes: 100 }, true)).media[0] as File;
+    expect([made.name, made.type]).toEqual(["a.jpg", "image/jpeg"]);
+    expect(gone().sort()).toEqual(["/shots/a.jpg", "file:///caches/a.HEIC"]);
+    toJpeg.mockRejectedValueOnce(new Error("no decoder"));
+    expect((await pickNative("media", 10, { maxBytes: 100 }, true)).media[0].name).toBe("a.HEIC");
+    toJpeg.mockClear();
+    await pickNative("media", 10, { maxBytes: 100 });
+    expect(toJpeg).not.toHaveBeenCalled();
   });
 
   it("should keep a video's copy until nothing needs its picture any more", async () => {

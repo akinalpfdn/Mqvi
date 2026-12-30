@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useConfirm } from "../../hooks/useConfirm";
-import { isPhoneVideo, VideoEdit, type Media } from "../../native/videoEdit";
+import { isPhoneVideo, type Media } from "../../native/videoEdit";
 import { usePhotoSessionStore, type PhotoItem } from "../../stores/photoSessionStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
@@ -95,8 +95,7 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
   const isTooLong = !!outcome && "plan" in outcome && !outcome.plan;
 
   function stop() {
-    usePhotoSessionStore.getState().change(sessionKey, () => ({ isStopped: true }));
-    void VideoEdit.cancel().catch(() => {});
+    usePhotoSessionStore.getState().sessions[sessionKey]?.stopper?.abort();
   }
 
   async function leave() {
@@ -195,17 +194,17 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
     if (isTooLong) return addToast("error", t("videoTooLong"));
     // This screen may be gone before they are done.
     const { change } = usePhotoSessionStore.getState();
-    const session = () => usePhotoSessionStore.getState().sessions[sessionKey];
-    const frames = session()?.frames;
+    const frames = usePhotoSessionStore.getState().sessions[sessionKey]?.frames;
     if (!frames) return;
-    change(sessionKey, () => ({ part: 0, isStopped: false }));
+    const stopper = new AbortController();
+    change(sessionKey, () => ({ part: 0, stopper }));
     try {
       const finished = await finishItems(items, {
-        maxBytes, frames, onPart: (next) => change(sessionKey, () => ({ part: next })), isStopped: () => session()?.isStopped ?? true,
+        maxBytes, frames, signal: stopper.signal, onPart: (next) => change(sessionKey, () => ({ part: next })),
       });
       onSend(finished);
     } catch (err) {
-      change(sessionKey, () => ({ part: null }));
+      change(sessionKey, () => ({ part: null, stopper: null }));
       const says = err instanceof NotFinished ? err.says : "photoFailed";
       if (says) addToast("error", t(says));
     }

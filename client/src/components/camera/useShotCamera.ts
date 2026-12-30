@@ -16,6 +16,10 @@ const ENDINGS: Partial<Record<Ending, string>> = {
 };
 const FLASHES: Flash[] = ["off", "auto", "on"];
 
+const hasDirectCall = (s: ReturnType<typeof useP2PCallStore.getState>) => !!(s.activeCall || s._adoptCandidate);
+const hasVoice = (s: ReturnType<typeof useVoiceStore.getState>) => !!s.currentVoiceChannelId;
+const isInCall = () => hasDirectCall(useP2PCallStore.getState()) || hasVoice(useVoiceStore.getState());
+
 /**
  * The camera of an open photo screen: what it can do now, what was shot, and what is in the way. `arriving` counts files
  * from the gallery that take room already.
@@ -23,8 +27,8 @@ const FLASHES: Flash[] = ["off", "auto", "on"];
 export function useShotCamera(request: ShotRequest, picture: HTMLElement | null, arriving: number) {
   const { t } = useTranslation("chat");
   const addToast = useToastStore((s) => s.addToast);
-  const inDirectCall = useP2PCallStore((s) => !!(s.activeCall || s._adoptCandidate));
-  const inVoice = useVoiceStore((s) => !!s.currentVoiceChannelId);
+  const inDirectCall = useP2PCallStore(hasDirectCall);
+  const inVoice = useVoiceStore(hasVoice);
   /** It has the microphone: no videos. */
   const inCall = inDirectCall || inVoice;
 
@@ -181,7 +185,7 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
       // The editor makes it fit, so a small limit does not have to end it early.
       await ShotCamera.record({ maxBytes: hasVideoEdit() ? Math.max(request.maxBytes, MAX_FILE_SIZE) : request.maxBytes });
       // What asked it to stop before it ran was not heard.
-      if (!isHeld() || useShotCameraStore.getState().isWithdrawn) stop();
+      if (!isHeld() || isInCall() || useShotCameraStore.getState().isWithdrawn) stop();
     } catch (err) {
       isRecording.current = false;
       if (!isMounted.current) return;

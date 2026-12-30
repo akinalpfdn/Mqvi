@@ -70,6 +70,7 @@ final class ShotCamera<Device: ShotCameraDevice> {
     private weak var listener: ShotCameraListener?
 
     private var isOpen = false
+    private var lastWish = 0
     private var visible = true
     private var front = false
     private var stale = false
@@ -89,9 +90,16 @@ final class ShotCamera<Device: ShotCameraDevice> {
         self.listener = listener
     }
 
-    /// Throws when the camera cannot be opened. Closed meanwhile, it simply returns.
-    func open(front: Bool) async throws {
+    /// `admit` asks whoever has to allow it, which can take as long as the user likes, and throws when they do not. `show`
+    /// comes after that. Throws when the camera cannot be opened, and when it is not wanted any more once it is allowed.
+    /// Closed while the camera opens, it simply returns.
+    func open(front: Bool, admit: @MainActor () async throws -> Void = {}, show: @MainActor () -> Void = {}) async throws {
+        lastWish += 1
+        let wish = lastWish
+        try await admit()
+        guard wish == lastWish else { throw NotOpen() }
         isOpen = true
+        show()
         self.front = front
         failed = nil
         await settle()
@@ -100,6 +108,7 @@ final class ShotCamera<Device: ShotCameraDevice> {
 
     /// Returns when the camera is free and the call has its own back. Throws when it did not get it.
     func close() async throws {
+        lastWish += 1
         isOpen = false
         await settle()
         if let lost = lostCall {

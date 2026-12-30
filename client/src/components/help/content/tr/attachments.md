@@ -21,7 +21,7 @@ Mesaj kutusundaki **kameraya** dokun ya da **dosya ekle** → **Kamera** veya **
 - Göndermeden önce **kırpabilir, döndürebilir, çizebilir, yazı yazabilir**, **emoji ve çıkartma** ekleyebilirsin. Videoları **kısaltabilir** ve **sesini kapatabilirsin**.
 - Alta bir **açıklama** yaz ve gönder.
 
-Büyük bir video sığana kadar küçültülür. Fotoğraf ya da videonun çekildiği yer bilgisi göndermeden önce silinir. Bir şeyi olduğu gibi göndermek için **dosya ekle** → **Dosyalar** yolunu seç.
+Büyük bir video sığana kadar küçültülür. Fotoğraf ya da videonun çekildiği yer bilgisi göndermeden önce silinir; yalnızca düzenleyicinin açamadığı bir dosya olduğu gibi gider, bunu da ekranda söyler. Bir şeyi olduğu gibi göndermek için **dosya ekle** → **Dosyalar** yolunu seç.
 
 ## Dosyaları satır içinde görüntüle
 

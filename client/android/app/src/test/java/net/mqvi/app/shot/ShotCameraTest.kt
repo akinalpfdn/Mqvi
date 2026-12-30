@@ -138,6 +138,34 @@ class ShotCameraTest {
     }
 
     @Test
+    fun `should not open for a screen that went while the user was asked`() = runTest {
+        val camera = camera()
+        val question = CompletableDeferred<Unit>()
+        var shown = false
+        val opening = async { runCatching { camera.open(front = false, admit = { question.await() }) { shown = true } } }
+        runCurrent()
+        camera.close()
+        question.complete(Unit)
+        assertTrue(opening.await().isFailure)
+        assertEquals(listOf(0, false, false), listOf(world.made.size, world.lent, shown))
+    }
+
+    @Test
+    fun `should open only for the last of two that asked`() = runTest {
+        val camera = camera()
+        val question = CompletableDeferred<Unit>()
+        val first = async { runCatching { camera.open(front = false, admit = { question.await() }) } }
+        runCurrent()
+        camera.close()
+        val second = async { runCatching { camera.open(front = true, admit = { question.await() }) } }
+        runCurrent()
+        question.complete(Unit)
+        assertTrue(first.await().isFailure)
+        assertTrue(second.await().isSuccess)
+        assertEquals(listOf(true), world.live.map { it.front })
+    }
+
+    @Test
     fun `should leave nothing open when it is closed while opening`() = runTest {
         world.opening = CompletableDeferred()
         val camera = camera()

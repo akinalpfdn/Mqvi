@@ -1,5 +1,7 @@
 // Canvas sizing and encoding for uploads.
 
+import { openPicture } from "./openPicture";
+
 /**
  * Scales a box down to fit inside another, preserving aspect ratio.
  * Never upscales: an image already smaller than the target is returned unchanged.
@@ -117,9 +119,8 @@ export async function createThumbnail(file: File): Promise<GeneratedThumbnail | 
   if (!file.type.startsWith("image/")) return null;
 
   try {
-    // from-image so a phone photo is decoded upright; the canvas itself carries no EXIF, so
-    // skipping this would bake the rotation in the wrong orientation.
-    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    // Upright: the canvas itself carries no EXIF.
+    const bitmap = await openPicture(file);
     const { width, height } = fitWithin(
       bitmap.width,
       bitmap.height,

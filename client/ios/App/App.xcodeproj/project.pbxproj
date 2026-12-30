@@ -22,6 +22,7 @@
 		F4AB34012FF0A00100AA0330 /* ShotCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB34002FF0A00100AA0330 /* ShotCamera.swift */; };
 		F4AB46012FF0A00100AA0330 /* GalleryPicks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB46002FF0A00100AA0330 /* GalleryPicks.swift */; };
 		F4AB4A012FF0A00100AA0330 /* PickedCopies.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB4A002FF0A00100AA0330 /* PickedCopies.swift */; };
+		F4AB4B012FF0A00100AA0330 /* PictureJpeg.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB4B002FF0A00100AA0330 /* PictureJpeg.swift */; };
 		F4AB48012FF0A00100AA0330 /* VideoRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AB48002FF0A00100AA0330 /* VideoRender.swift */; };
 		A693273B8E7711CC00AA0002 /* RoomCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693273B8E7711CC00AA0001 /* RoomCameras.swift */; };
 		B5CFF4E18B1249BB0ECA2012 /* AudioRouteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */; };
@@ -116,6 +117,7 @@
 		F4AB34002FF0A00100AA0330 /* ShotCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShotCamera.swift; path = ../CallSupport/Sources/CallSupport/ShotCamera.swift; sourceTree = SOURCE_ROOT; };
 		F4AB46002FF0A00100AA0330 /* GalleryPicks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GalleryPicks.swift; path = ../CallSupport/Sources/CallSupport/GalleryPicks.swift; sourceTree = SOURCE_ROOT; };
 		F4AB4A002FF0A00100AA0330 /* PickedCopies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PickedCopies.swift; path = ../CallSupport/Sources/CallSupport/PickedCopies.swift; sourceTree = SOURCE_ROOT; };
+		F4AB4B002FF0A00100AA0330 /* PictureJpeg.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PictureJpeg.swift; path = ../CallSupport/Sources/CallSupport/PictureJpeg.swift; sourceTree = SOURCE_ROOT; };
 		F4AB48002FF0A00100AA0330 /* VideoRender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VideoRender.swift; path = ../CallSupport/Sources/CallSupport/VideoRender.swift; sourceTree = SOURCE_ROOT; };
 		A693273B8E7711CC00AA0001 /* RoomCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCameras.swift; sourceTree = "<group>"; };
 		B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRouteSession.swift; sourceTree = "<group>"; };
@@ -257,6 +259,7 @@
 				F4AB34002FF0A00100AA0330 /* ShotCamera.swift */,
 				F4AB46002FF0A00100AA0330 /* GalleryPicks.swift */,
 				F4AB4A002FF0A00100AA0330 /* PickedCopies.swift */,
+				F4AB4B002FF0A00100AA0330 /* PictureJpeg.swift */,
 				F4AB48002FF0A00100AA0330 /* VideoRender.swift */,
 				B5CFF4E18B1249BB0ECA2011 /* AudioRouteSession.swift */,
 				AE93273B8E7711CC00AA0011 /* CallPicture.swift */,
@@ -471,6 +474,7 @@
 				F4AB34012FF0A00100AA0330 /* ShotCamera.swift in Sources */,
 				F4AB46012FF0A00100AA0330 /* GalleryPicks.swift in Sources */,
 				F4AB4A012FF0A00100AA0330 /* PickedCopies.swift in Sources */,
+				F4AB4B012FF0A00100AA0330 /* PictureJpeg.swift in Sources */,
 				F4AB48012FF0A00100AA0330 /* VideoRender.swift in Sources */,
 				B5CFF4E18B1249BB0ECA2012 /* AudioRouteSession.swift in Sources */,
 				AE93273B8E7711CC00AA0012 /* CallPicture.swift in Sources */,

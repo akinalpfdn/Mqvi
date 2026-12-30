@@ -173,6 +173,7 @@ internal class CameraXDevice(
     }
 
     fun hide() {
+        if (backdrop == null) return
         tilt.disable()
         backdrop?.let { (it.parent as? ViewGroup)?.removeView(it) }
         backdrop = null

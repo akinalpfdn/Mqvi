@@ -15,10 +15,12 @@ import com.getcapacitor.WebViewListener
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.mqvi.app.voice.VoiceHost
 import java.io.File
 
@@ -41,6 +43,7 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
     private lateinit var camera: ShotCamera<CameraXDevice.Session>
     private val folder get() = CameraXDevice.folder(activity)
     private var shown = false
+    private val answers = mutableMapOf<String, CompletableDeferred<Unit>>()
 
     override fun load() {
         device = CameraXDevice(activity, bridge.webView, this)
@@ -62,7 +65,6 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
 
     private fun dismiss() {
         scope.launch {
-            if (!shown) return@launch
             shown = false
             // Told to nobody: the page that would say it is gone.
             runCatching { camera.close() }
@@ -73,24 +75,41 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
     /** { front, box }. Rejects with denied, blocked (only the settings help) or failed. */
     @PluginMethod
     fun open(call: PluginCall) {
-        if (getPermissionState("camera") == PermissionState.GRANTED) return opened(call)
+        val box = PageBox.of(call, activity) ?: return call.reject("box is required")
+        scope.launch {
+            try {
+                camera.open(call.getBoolean("front") == true, admit = { cameraAllowed(call) }) {
+                    shown = true
+                    device.show(box)
+                }
+                call.resolve()
+            } catch (e: Refused) {
+                call.reject("Camera permission denied", e.code)
+            } catch (e: Exception) {
+                call.reject("Camera unavailable: ${e.message}", "failed")
+            }
+        }
+    }
+
+    private class Refused(val code: String) : Exception()
+
+    private suspend fun cameraAllowed(call: PluginCall) {
+        if (getPermissionState("camera") == PermissionState.GRANTED) return
+        val answer = CompletableDeferred<Unit>()
+        answers[call.callbackId] = answer
         requestPermissionForAlias("camera", call, "cameraAnswered")
+        answer.await()
+        when (getPermissionState("camera")) {
+            PermissionState.GRANTED -> Unit
+            PermissionState.DENIED -> throw Refused("blocked")
+            else -> throw Refused("denied")
+        }
     }
 
     @PermissionCallback
-    private fun cameraAnswered(call: PluginCall) = when (getPermissionState("camera")) {
-        PermissionState.GRANTED -> opened(call)
-        PermissionState.DENIED -> call.reject("Camera permission denied for good", "blocked")
-        else -> call.reject("Camera permission denied", "denied")
-    }
-
-    private fun opened(call: PluginCall) {
-        val box = PageBox.of(call, activity) ?: return call.reject("box is required")
-        scope.launch {
-            shown = true
-            device.show(box)
-            answer(call) { camera.open(call.getBoolean("front") == true) }
-        }
+    private fun cameraAnswered(call: PluginCall) {
+        // None when the app was ended behind the question: the page that asked is gone too.
+        answers.remove(call.callbackId)?.complete(Unit) ?: call.reject("Nobody waits for the camera", "failed")
     }
 
     /** { callCamera: false } when the call did not get its camera back. */
@@ -206,6 +225,21 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
         // Only its own.
         if (file.canonicalFile.parentFile == folder.canonicalFile) file.delete()
         call.resolve()
+    }
+
+    /** { path, maxPixels }: a picture as a JPEG in a file of ours, no larger. { path, size, mimeType } */
+    @PluginMethod
+    fun toJpeg(call: PluginCall) {
+        val path = call.getString("path") ?: return call.reject("path is required")
+        val maxPixels = call.getInt("maxPixels") ?: return call.reject("maxPixels is required")
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) { PictureJpeg.write(context, path, folder, maxPixels) }
+                call.resolve(JSObject().put("path", file.path).put("size", file.length()).put("mimeType", "image/jpeg"))
+            } catch (e: Exception) {
+                call.reject("No JPEG: ${e.message}", "failed")
+            }
+        }
     }
 
     @PluginMethod

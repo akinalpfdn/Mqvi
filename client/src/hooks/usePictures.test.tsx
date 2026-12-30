@@ -15,7 +15,7 @@ vi.mock("../native/shotCamera", async (load) => ({ ...await load<typeof import("
 vi.mock("../native/videoEdit", async (load) => ({ ...await load<typeof import("../native/videoEdit")>(), hasVideoEdit: () => true }));
 const picker = vi.hoisted(() => ({ supportsNativePicker: vi.fn(), pickNative: vi.fn() }));
 vi.mock("../utils/nativePicker", () => picker);
-const files = vi.hoisted(() => ({ openPhoto: vi.fn(), finishPhoto: vi.fn() }));
+const files = vi.hoisted(() => ({ openPhoto: vi.fn(), finishPhoto: vi.fn(), withoutPlace: vi.fn(async (file: File) => file) }));
 vi.mock("../utils/photoFile", () => files);
 
 import i18n from "../i18n";

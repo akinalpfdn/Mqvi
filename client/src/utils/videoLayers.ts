@@ -2,6 +2,7 @@
 
 import { discardFile } from "../native/shotCamera";
 import { VideoEdit, type PhoneVideo, type VideoFacts, type VideoJob, type VideoLayer } from "../native/videoEdit";
+import { Stopped } from "../native/videoTurns";
 import type { StickerFrames } from "../stores/photoSessionStore";
 import { getCapacitorPlatform } from "./constants";
 import { apply, cropView, layersOf, pictureView, turnOf, type Edit, type Matrix, type Stamp } from "./photoEdit";
@@ -63,7 +64,7 @@ export function frameTimer() {
  * Android has no way to read an animated picture frame by frame; its web view does. The frames go over one by one into a
  * file of the phone: together they would not fit its memory.
  */
-async function framesOf(file: Blob, isStopped: () => boolean): Promise<string> {
+async function framesOf(file: Blob, signal: AbortSignal): Promise<string> {
   const Decoder = (globalThis as { ImageDecoder?: FrameDecoderClass }).ImageDecoder;
   if (!Decoder) throw new Error("no decoder for animated pictures");
   const decoder = new Decoder({ data: await file.arrayBuffer(), type: file.type });
@@ -80,7 +81,7 @@ async function framesOf(file: Blob, isStopped: () => boolean): Promise<string> {
       ({ path } = await VideoEdit.addFrame({ path, data: await base64Of(picture), ms }));
     };
     for (let i = 0; i < (decoder.tracks.selectedTrack?.frameCount ?? 0); i++) {
-      if (isStopped()) throw new Error("stopped");
+      if (signal.aborted) throw new Stopped();
       const { image } = await decoder.decode({ frameIndex: i });
       try {
         const step = timer.next((image.duration ?? 0) / 1000);
@@ -108,16 +109,19 @@ async function framesOf(file: Blob, isStopped: () => boolean): Promise<string> {
 }
 
 /** Made once for all of a sticker's places and every try. */
-function framesOnce(file: Blob, { frames, isStopped }: Making): Promise<string> {
+function framesOnce(file: Blob, { frames, signal }: Making): Promise<string> {
   const known = frames.get(file);
   if (known) return known;
-  const made = framesOf(file, isStopped);
+  const made = framesOf(file, signal);
+  // At once when it is stopped: the next try must not wait for one that is ending.
+  const forget = () => { if (frames.get(file) === made) frames.delete(file); };
+  signal.addEventListener("abort", forget, { once: true });
   frames.set(file, made);
-  made.catch(() => frames.delete(file));
+  made.then(() => signal.removeEventListener("abort", forget), forget);
   return made;
 }
 
-type Making = { frames: StickerFrames; isStopped: () => boolean };
+type Making = { frames: StickerFrames; signal: AbortSignal };
 
 async function movingLayer(stamp: Stamp & { moving: Blob }, edit: Edit, view: Matrix, scale: number, making: Making): Promise<VideoLayer> {
   const width = stamp.width * stamp.scale * scale, height = stamp.height * stamp.scale * scale;
