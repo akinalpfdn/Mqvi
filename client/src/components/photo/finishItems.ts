@@ -2,11 +2,12 @@
 
 import { discardVideo, discardVideos, fileOfVideo, isPhoneVideo, VideoEdit, videoFailure, type Media, type PhoneVideo, type VideoFacts } from "../../native/videoEdit";
 import { readShot } from "../../native/shotCamera";
+import { discardFrames, newItem, type PhotoItem, type StickerFrames } from "../../stores/photoSessionStore";
+import { canShrink } from "../../utils/fileLimits";
 import { begin, isUntouched, untouched, type Edit, type Size } from "../../utils/photoEdit";
 import { finishPhoto, openPhoto } from "../../utils/photoFile";
 import { planVideo, type VideoPlan } from "../../utils/videoPlan";
 import { videoJob } from "../../utils/videoLayers";
-import type { PhotoItem } from "./usePhotoItems";
 
 /** The chat text for why it did not work; null when the user stopped it. */
 export class NotFinished extends Error {
@@ -16,6 +17,15 @@ export class NotFinished extends Error {
     this.says = says;
   }
 }
+
+export type Finishing = {
+  maxBytes: number;
+  /** From 0 to 1 over all of them. */
+  onPart: (part: number) => void;
+  /** Asked before every step that the phone cannot be called back from. */
+  isStopped: () => boolean;
+  frames: StickerFrames;
+};
 
 /** Rounds until a video fits: an encoder that aims too high does so by little. */
 const ROUNDS = 3;
@@ -31,7 +41,12 @@ export function outcomeOf(video: PhoneVideo, facts: VideoFacts, edit: Edit, maxB
 
 const mp4 = (name: string) => `${name.replace(/\.[^.]*$/, "")}.mp4`;
 
-async function finishVideo(video: PhoneVideo, facts: VideoFacts, edit: Edit, maxBytes: number): Promise<File> {
+function goOn({ isStopped }: Finishing) {
+  if (isStopped()) throw new NotFinished(null);
+}
+
+async function finishVideo(video: PhoneVideo, facts: VideoFacts, edit: Edit, how: Finishing): Promise<File> {
+  const { maxBytes } = how;
   const outcome = outcomeOf(video, facts, edit, maxBytes);
   if ("asIs" in outcome) {
     // Our own camera writes nothing about the place.
@@ -49,7 +64,10 @@ async function finishVideo(video: PhoneVideo, facts: VideoFacts, edit: Edit, max
   for (let round = 0; round < ROUNDS; round++) {
     const plan = planVideo(edit.look.crop, lengthOf(facts, edit), facts.hasSound && !edit.clip?.isMuted, maxBytes, tighter);
     if (!plan) break;
-    const made = await VideoEdit.render(await videoJob(video, facts, edit, plan));
+    const job = await videoJob(video, facts, edit, plan, how);
+    // Until here the phone had nothing it could have stopped.
+    goOn(how);
+    const made = await VideoEdit.render(job);
     if (made.size <= maxBytes) return readShot({ ...made, name: mp4(video.name) });
     discardVideo({ ...video, ...made, from: "row" });
     tighter *= Math.min(0.85, (maxBytes / made.size) * 0.95);
@@ -64,22 +82,43 @@ async function sizeOf(file: File): Promise<Size> {
   return size;
 }
 
-async function finishItem(item: PhotoItem, maxBytes: number): Promise<File> {
+/** One that the editor had not come to yet is opened now: only then it is known what has to be done to it. */
+async function opened(item: PhotoItem): Promise<PhotoItem> {
   const { media } = item;
+  if (item.size || item.isClosed) return item;
+  try {
+    if (!isPhoneVideo(media)) return canShrink(media.type) ? { ...item, size: await sizeOf(media) } : { ...item, isClosed: true };
+    const facts = await VideoEdit.probe({ path: media.path, frames: 1, frameEdge: 120, posterEdge: 120 });
+    const size = { width: facts.width, height: facts.height };
+    return { ...item, facts, size, history: begin(untouched(size)) };
+  } catch (err) {
+    console.error("[finishItems] a file could not be opened, it goes out as it is:", err);
+    return { ...item, isClosed: true };
+  }
+}
+
+async function finishItem(from: PhotoItem, how: Finishing): Promise<File> {
+  const item = await opened(from);
+  goOn(how);
+  const { media, size } = item;
+  const edit = item.history?.now;
   if (isPhoneVideo(media)) {
-    if (item.facts && item.history) return finishVideo(media, item.facts, item.history.now, maxBytes);
-    if (media.size > maxBytes) throw new NotFinished("videoUnreadable");
+    if (item.facts && edit) return finishVideo(media, item.facts, edit, how);
+    if (media.size > how.maxBytes) throw new NotFinished("videoUnreadable");
     return fileOfVideo(media);
   }
-  if (item.isVideo || item.isClosed) return media;
-  const size = item.size ?? await sizeOf(media);
-  const file = await finishPhoto(media, size, item.history?.now ?? untouched(size), maxBytes);
+  if (item.isClosed || !size) {
+    if (media.size > how.maxBytes) throw new NotFinished(item.isVideo ? "videoUnreadable" : "photoFailed");
+    return media;
+  }
+  const file = await finishPhoto(media, size, edit ?? untouched(size), how.maxBytes);
   if (!file) throw new NotFinished("photoFailed");
   return file;
 }
 
-/** In their order. `onPart` goes from 0 to 1 over all of them. Throws NotFinished. */
-export async function finishItems(items: PhotoItem[], maxBytes: number, onPart: (part: number) => void, isStopped: () => boolean): Promise<File[]> {
+/** In their order. Throws NotFinished. */
+export async function finishItems(items: PhotoItem[], how: Finishing): Promise<File[]> {
+  const { onPart, isStopped } = how;
   // A video takes long, a photo no time to speak of.
   const weights = items.map((item) => (item.isVideo ? 10 : 1));
   const all = weights.reduce((sum, weight) => sum + weight, 0);
@@ -89,13 +128,13 @@ export async function finishItems(items: PhotoItem[], maxBytes: number, onPart: 
   try {
     const files: File[] = [];
     for (const [index, item] of items.entries()) {
-      if (isStopped()) throw new NotFinished(null);
+      goOn(how);
       weight = weights[index];
-      files.push(await finishItem(item, maxBytes));
+      files.push(await finishItem(item, how));
       before += weight;
       onPart(before / all);
     }
-    if (isStopped()) throw new NotFinished(null);
+    goOn(how);
     return files;
   } catch (err) {
     if (err instanceof NotFinished) throw err;
@@ -108,32 +147,13 @@ export async function finishItems(items: PhotoItem[], maxBytes: number, onPart: 
   }
 }
 
-/** As the editor would have it before anything is done. What cannot be worked on goes out as it is. */
-async function untouchedItem(media: Media, id: number): Promise<PhotoItem> {
-  const item: PhotoItem = { id, media, isVideo: isPhoneVideo(media) || media.type.startsWith("video/"), size: null, history: null, thumb: "" };
-  try {
-    if (!isPhoneVideo(media)) {
-      // Written anew, a GIF would stand still.
-      if (!media.type.startsWith("image/") || media.type === "image/gif") return { ...item, isClosed: true };
-      return { ...item, size: await sizeOf(media) };
-    }
-    const facts = await VideoEdit.probe({ path: media.path, frames: 1, frameEdge: 120, posterEdge: 120 });
-    const size = { width: facts.width, height: facts.height };
-    return { ...item, facts, size, history: begin(untouched(size)) };
-  } catch (err) {
-    console.error("[finishItems] a file could not be opened, it goes out as it is:", err);
-    return { ...item, isClosed: true };
-  }
-}
-
 /** For places without the editor: what everyone can open, within the limit and without the place it was taken at. */
-export async function finishMedia(media: Media[], maxBytes: number, onPart: (part: number) => void, isStopped: () => boolean): Promise<File[]> {
+export async function finishMedia(media: Media[], how: Omit<Finishing, "frames">): Promise<File[]> {
+  const frames: StickerFrames = new Map();
   try {
-    const items: PhotoItem[] = [];
-    // One after another: a phone's photos opened together would not fit its memory.
-    for (const [id, one] of media.entries()) items.push(await untouchedItem(one, id));
-    return await finishItems(items, maxBytes, onPart, isStopped);
+    return await finishItems(media.map(newItem), { ...how, frames });
   } finally {
     discardVideos(media);
+    discardFrames(frames);
   }
 }

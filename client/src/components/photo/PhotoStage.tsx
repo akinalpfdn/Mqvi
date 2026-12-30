@@ -22,7 +22,8 @@ type Props = {
   brush: Brush | null;
   /** A text that is open in its field and not drawn meanwhile. */
   hiddenId: number | null;
-  onCommit: (edit: Edit) => void;
+  /** A step, on what the edit is by then. */
+  onCommit: (by: (edit: Edit) => Edit) => void;
   onEditText: (label: Label) => void;
   /** Touched where nothing lies. */
   onTap?: () => void;
@@ -139,7 +140,7 @@ export default function PhotoStage({ ref, scale, source, video, size, edit, brus
     if (!fingers.current.delete(e.pointerId)) return;
     if (stroke) {
       onHandsOn(false);
-      if (e.type === "pointerup") onCommit({ ...edit, strokes: [...edit.strokes, stroke] });
+      if (e.type === "pointerup") onCommit((now) => ({ ...now, strokes: [...now.strokes, stroke] }));
       return setStroke(null);
     }
     if (tap.current && e.type === "pointerup") onTap?.();
@@ -151,8 +152,10 @@ export default function PhotoStage({ ref, scale, source, video, size, edit, brus
     if (left) return hold(live ?? now.item, onPhoto(left), null, now.moved);
     held.current = null;
     onHandsOn(false);
-    const others = edit.items.filter((item) => item.id !== live?.id);
-    if (live) onCommit({ ...edit, items: isOverBin ? others : [...others, live] });
+    if (live) onCommit((by) => {
+      const others = by.items.filter((item) => item.id !== live.id);
+      return { ...by, items: isOverBin ? others : [...others, live] };
+    });
     else if (e.type === "pointerup" && now.item.kind === "text") onEditText(now.item);
     setLive(null);
     setIsOverBin(false);

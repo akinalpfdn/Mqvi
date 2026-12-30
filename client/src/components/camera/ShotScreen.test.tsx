@@ -107,7 +107,7 @@ describe("the gallery", () => {
     await tap();
     pickNative.mockResolvedValueOnce(picked("old.jpg"));
     await gallery();
-    expect(pickNative).toHaveBeenLastCalledWith("media", 1000, 4, false);
+    expect(pickNative).toHaveBeenLastCalledWith("media", 4, expect.objectContaining({ maxBytes: 1000 }), true);
     expect(result?.files.map((f) => f.name.slice(0, 5))).toEqual(["photo", "old.j"]);
   });
 
@@ -141,7 +141,7 @@ describe("the gallery row", () => {
 
   it("should send marked photos on with the shots, in the order they came", async () => {
     await open(5);
-    expect(gallery.open).toHaveBeenCalledWith({ box: { x: 0, y: 500, width: 390, height: 130 }, maxFiles: 5, maxBytes: 1000, photosOnly: false });
+    expect(gallery.open).toHaveBeenCalledWith({ box: { x: 0, y: 500, width: 390, height: 130 }, maxFiles: 5, maxBytes: 100 * 1024 * 1024, photosOnly: false });
     await mark("a");
     await tap();
     // Its file is still on the way.
@@ -180,6 +180,20 @@ describe("the gallery row", () => {
     expect(plugin.discard).toHaveBeenCalledWith({ path: "/cache/shots/b" });
   });
 
+  it("should refuse only what cannot be made smaller, and not blame an encryption that is not there", async () => {
+    await open(5);
+    for (const [id, mimeType] of [["a", "image/jpeg"], ["b", "image/gif"]]) {
+      serve("x".repeat(2000));
+      await mark(id);
+      await say("galleryPicked", { id, path: `/cache/shots/${id}`, size: 2000, name: id, mimeType });
+      await settle();
+    }
+    expect(gallery.drop.mock.calls).toEqual([[{ id: "b" }]]);
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]).not.toMatch(/encrypt/i);
+    expect(next()).toHaveTextContent("1");
+  });
+
   it("should take the mark away with the photo, and refuse one that has no room", async () => {
     await open(2);
     await tap();
@@ -189,10 +203,10 @@ describe("the gallery row", () => {
     expect(gallery.drop.mock.calls).toEqual([[{ id: "b" }]]);
     expect(toasts()).toEqual(["No more files fit here"]);
     await arrive("a");
-    expect(shutter()).toBeDisabled();
+    expect(shutter()).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
     expect(gallery.drop).toHaveBeenLastCalledWith({ id: "a" });
-    expect(shutter()).toBeEnabled();
+    expect(shutter()).toHaveAttribute("aria-disabled", "false");
   });
 
   it("should say what cannot be brought, and take its mark away", async () => {
@@ -283,7 +297,7 @@ describe("for whoever takes no videos", () => {
     pickNative.mockResolvedValueOnce({ media: [], skipped: [], oversized: [], surplus: [] });
     fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
     await settle();
-    expect(pickNative).toHaveBeenLastCalledWith("images", 1000, 3, false);
+    expect(pickNative).toHaveBeenLastCalledWith("images", 3, expect.objectContaining({ maxBytes: 1000 }), true);
   });
 });
 
@@ -378,10 +392,10 @@ describe("shooting", () => {
   it("should stop taking when the message is full", async () => {
     await open(1);
     await tap();
-    expect(shutter()).toBeDisabled();
+    expect(shutter()).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("No more files fit here")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(shutter()).toBeEnabled();
+    expect(shutter()).toHaveAttribute("aria-disabled", "false");
   });
 
   it("should not lose a photo quietly when it cannot be read", async () => {
@@ -421,6 +435,83 @@ describe("during a call", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await settle();
     expect(toasts()).toEqual(["Could not change the camera state."]);
+  });
+});
+
+describe("a photo that is still being taken", () => {
+  it("should be waited for by every way out", async () => {
+    await open();
+    await tap();
+    let done!: (made: unknown) => void;
+    plugin.take.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    await tap();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Gallery" })).toBeDisabled();
+    await act(async () => done(shot(7)));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Next (2)" }));
+    await settle();
+    expect(result?.files).toHaveLength(2);
+  });
+});
+
+describe("when whoever asked goes away", () => {
+  const withdraw = () => act(async () => { useShotCameraStore.getState().withdraw(useShotCameraStore.getState().request!); });
+
+  it("should close with what was taken", async () => {
+    await open();
+    await tap();
+    await withdraw();
+    expect(result?.files).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("should finish the photo that is being taken first", async () => {
+    await open();
+    let done!: (made: unknown) => void;
+    plugin.take.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    await tap();
+    await withdraw();
+    expect(result).toBeUndefined();
+    await act(async () => done(shot(1)));
+    await settle();
+    expect(result?.files).toHaveLength(1);
+  });
+
+  it("should end a recording and bring it", async () => {
+    await open();
+    await hold();
+    await withdraw();
+    expect(plugin.stop).toHaveBeenCalled();
+    expect(result).toBeUndefined();
+    await say("shotRecorded", { shot: shot(1, { path: "/cache/shots/1.mp4", mimeType: "video/mp4", durationMs: 900 }), ending: "asked" });
+    expect(result?.files).toHaveLength(1);
+  });
+
+  it("should leave another one's camera open", async () => {
+    await open();
+    await act(async () => { useShotCameraStore.getState().withdraw({ maxFiles: 1, maxBytes: 1 }); });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("the button", () => {
+  it("should not be stuck when the lift of a long press never comes", async () => {
+    await open(3, { photosOnly: true });
+    await hold();
+    expect(plugin.take).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(shutter(), { pointerId: 2, button: 0, isPrimary: true });
+    fireEvent.pointerUp(shutter(), { pointerId: 2 });
+    await settle();
+    expect(plugin.take).toHaveBeenCalledTimes(2);
+  });
+
+  it("should stay reachable for the finger on it while a photo is taken", async () => {
+    await open(3, { photosOnly: true });
+    plugin.take.mockReturnValueOnce(new Promise(() => {}));
+    await hold();
+    expect(shutter()).not.toHaveAttribute("disabled");
+    expect(shutter()).toHaveAttribute("aria-disabled", "true");
   });
 });
 
@@ -471,7 +562,7 @@ describe("when there is no picture", () => {
     expect(plugin.open).toHaveBeenCalledTimes(2);
     await say("shotState", lens);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(shutter()).toBeEnabled();
+    expect(shutter()).toHaveAttribute("aria-disabled", "false");
   });
 
   it.each(["denied", "blocked"])("should not offer the phone's camera app when access is %s: it is closed to it too", async (code) => {
@@ -512,6 +603,9 @@ describe("the picture", () => {
     expect(plugin.setZoom).toHaveBeenLastCalledWith({ ratio: 0.5 });
     fireEvent.touchEnd(picture, { touches: [] });
     expect(plugin.focus).not.toHaveBeenCalled();
+    expect(screen.queryByRole("slider")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reset the zoom" }));
+    expect(plugin.setZoom).toHaveBeenLastCalledWith({ ratio: 1 });
 
     await hold();
     fireEvent.pointerMove(shutter(), { pointerId: 1, clientY: 100 });

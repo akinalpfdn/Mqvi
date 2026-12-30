@@ -152,6 +152,38 @@ final class VideoRenderTests: XCTestCase {
         return try XCTUnwrap(MovingPicture(data: data as Data))
     }
 
+    private func footprint() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+    }
+
+    func testShouldNotKeepTheFramesOfALongStickerOpen() throws {
+        let count = 100, data = NSMutableData()
+        let gif = CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, count, nil)!
+        let context = CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 2048, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        for index in 0..<count {
+            // Noise: plain pictures would be packed in memory and hide what is held.
+            arc4random_buf(context.data!, 2048 * 512)
+            CGImageDestinationAddImage(gif, context.makeImage()!, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFUnclampedDelayTime: 0.05]] as CFDictionary)
+        }
+        CGImageDestinationFinalize(gif)
+        let picture = try XCTUnwrap(MovingPicture(data: data as Data))
+        XCTAssertEqual(picture.ends.count, count)
+        let drawer = CIContext()
+        let before = footprint()
+        for index in 0..<count {
+            autoreleasepool { _ = drawer.createCGImage(picture.frame(at: (Double(index) + 0.5) * 0.05), from: CGRect(x: 0, y: 0, width: 512, height: 512)) }
+        }
+        // All of them open are 100 MB.
+        let grown = footprint() - before
+        XCTAssertLessThan(grown, 60_000_000)
+    }
+
     func testShouldKeepThePartThatWasChosenInAFormatEveryoneCanPlay() async throws {
         let job = job(try await source()) { $0.endMs = 1000 }
         nonisolated(unsafe) var parts = [Double]()

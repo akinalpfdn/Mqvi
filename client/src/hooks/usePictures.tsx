@@ -1,6 +1,6 @@
 /** usePictures — where pictures come from: on phones the gallery, the app's own camera or a file, elsewhere the file dialog. */
 
-import { useRef, useState, type ChangeEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import BusyScreen from "../components/photo/BusyScreen";
@@ -8,17 +8,18 @@ import { finishMedia, NotFinished } from "../components/photo/finishItems";
 import ContextMenu from "../components/shared/ContextMenu";
 import PhoneActionSheet from "../components/shared/PhoneActionSheet";
 import { hasShotCamera } from "../native/shotCamera";
-import { hasVideoEdit, isPhoneVideo, VideoEdit, type Media } from "../native/videoEdit";
-import { useShotCameraStore } from "../stores/shotCameraStore";
+import { discardVideos, isPhoneVideo, VideoEdit, type Media } from "../native/videoEdit";
 import { useToastStore } from "../stores/toastStore";
 import { useUIStore } from "../stores/uiStore";
 import { MAX_FILE_SIZE } from "../utils/constants";
+import { canShrink } from "../utils/fileLimits";
 import { partitionFiles } from "../utils/fileValidation";
 import { supportsNativePicker, type PickKind } from "../utils/nativePicker";
 import { useBackHandler } from "./useBackHandler";
 import { useContextMenu } from "./useContextMenu";
 import { useFileRejectionNotice } from "./useFileRejectionNotice";
 import { useNativePick } from "./useNativePick";
+import { useShot } from "./useShot";
 import "../components/camera/shot.css";
 import "../components/photo/photo.css";
 
@@ -34,6 +35,8 @@ type Options = {
 
 const takes = (accept: string, type: string) =>
   accept.split(",").some((one) => (one.endsWith("/*") ? type.startsWith(one.slice(0, -1)) : type === one));
+/** A photo in a phone's own format becomes one that is taken. */
+const mayBecome = (accept: string, one: Media) => takes(accept, isPhoneVideo(one) ? one.mimeType : one.type) || (one instanceof File && canShrink(one.type));
 
 /** `sources` goes beside the button that calls `open`. */
 export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_SIZE, onFiles }: Options): {
@@ -48,11 +51,18 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
   const { menuState, openMenuAt, closeMenu } = useContextMenu();
   const input = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
+  const openCamera = useShot();
   const isBusy = useRef(false);
+  const isGone = useRef(false);
+  useEffect(() => {
+    isGone.current = false;
+    return () => { isGone.current = true; };
+  }, []);
   const isStopped = useRef(false);
   /** From 0 to 1 while a video is made ready. */
   const [part, setPart] = useState<number | null>(null);
   const takesVideos = accept.includes("video/");
+  const isWanted = (one: Media) => mayBecome(accept, one);
   function stop() {
     isStopped.current = true;
     void VideoEdit.cancel().catch(() => {});
@@ -63,12 +73,17 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
     if (isBusy.current) return;
     isBusy.current = true;
     try {
-      const media = await bring();
+      const brought = await bring();
+      // The dialog that wanted them was closed.
+      if (isGone.current) return discardVideos(brought);
+      const media = brought.filter(isWanted);
+      discardVideos(brought.filter((one) => !isWanted(one)));
+      notifyRejected(brought.filter((one) => !isWanted(one)), { reason: "type" });
       if (!media.length) return;
       isStopped.current = false;
       const onPart = media.some(isPhoneVideo) ? setPart : () => {};
       onPart(0);
-      const files = await finishMedia(media, maxBytes, onPart, () => isStopped.current);
+      const files = await finishMedia(media, { maxBytes, onPart, isStopped: () => isStopped.current });
       const { accepted, rejected } = partitionFiles(files, (file) => takes(accept, file.type));
       notifyRejected(rejected, { reason: "type" });
       if (accepted.length) onFiles(accepted);
@@ -81,11 +96,10 @@ export function usePictures({ label, accept, maxFiles = 1, maxBytes = MAX_FILE_S
     }
   }
 
-  // What is too large here is made smaller, so the picker refuses only what no message could carry.
-  const pick = (kind: PickKind) => () => pickNative(kind, MAX_FILE_SIZE, maxFiles, takesVideos && hasVideoEdit());
+  const pick = (kind: PickKind) => () => pickNative(kind, maxFiles, { maxBytes }, true);
 
   async function shoot(): Promise<Media[]> {
-    const { files, system } = await useShotCameraStore.getState().open({ maxFiles, maxBytes, photosOnly: !takesVideos });
+    const { files, system } = await openCamera({ maxFiles, maxBytes, photosOnly: !takesVideos });
     // The app's own camera does not open: the phone's, which only the page itself can ask for.
     if (system) cameraInput.current?.click();
     return files;

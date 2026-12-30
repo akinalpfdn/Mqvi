@@ -19,7 +19,7 @@ const files = vi.hoisted(() => ({ openPhoto: vi.fn(), finishPhoto: vi.fn() }));
 vi.mock("../utils/photoFile", () => files);
 
 import i18n from "../i18n";
-import { useShotCameraStore } from "../stores/shotCameraStore";
+import { useShotCameraStore, type ShotResult } from "../stores/shotCameraStore";
 import { useToastStore } from "../stores/toastStore";
 import { useUIStore } from "../stores/uiStore";
 import { handleBack } from "../utils/backStack";
@@ -79,7 +79,7 @@ describe("usePictures", () => {
   it("should ask the gallery for photos alone, and make a phone's own format one that everyone can open", async () => {
     picker.pickNative.mockResolvedValueOnce(brought(picture("a.heic", "image/heic")));
     await ask("Gallery");
-    expect(picker.pickNative).toHaveBeenCalledWith("images", 100 * 1024 * 1024, 1, false);
+    expect(picker.pickNative).toHaveBeenCalledWith("images", 1, { maxBytes: 100 * 1024 * 1024 }, true);
     expect(got()).toEqual([["a.jpg"]]);
   });
 
@@ -130,6 +130,26 @@ describe("usePictures", () => {
     expect(files.finishPhoto).not.toHaveBeenCalled();
     expect(got()).toEqual([["cat.gif"]]);
     expect(toasts().join()).toContain("notes.pdf");
+  });
+
+  it("should refuse a video for a picture before anything is made of it", async () => {
+    picker.pickNative.mockResolvedValueOnce(brought(film));
+    await ask("Files");
+    expect(phone.probe).not.toHaveBeenCalled();
+    expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/v.mp4" }]]);
+    expect(toasts().join()).toContain("v.mp4");
+  });
+
+  it("should close the camera with the dialog that asked, and keep nothing", async () => {
+    let bring!: (result: ShotResult) => void;
+    openCamera.mockReturnValueOnce(new Promise((resolve) => { bring = resolve; }));
+    const withdraw = vi.spyOn(useShotCameraStore.getState(), "withdraw");
+    await ask("Camera", { accept: "image/jpeg,video/*" });
+    cleanup();
+    expect(withdraw).toHaveBeenCalledWith(openCamera.mock.lastCall?.[0]);
+    await act(async () => bring({ files: [film], system: false }));
+    expect(onFiles).not.toHaveBeenCalled();
+    expect(phone.discard.mock.calls).toEqual([[{ path: "/shots/v.mp4" }]]);
   });
 
   it("should say so when a photo cannot be made ready", async () => {

@@ -37,7 +37,7 @@ export type Item = Label | Stamp;
 /** What stays of a video, in milliseconds. */
 export type Clip = { startMs: number; endMs: number; isMuted: boolean };
 
-export type Edit = { look: Look; strokes: Stroke[]; items: Item[]; /** Absent for a photo, and for a video that is kept whole. */ clip?: Clip };
+export type Edit = { look: Look; strokes: Stroke[]; items: Item[]; /** Null for a photo, and for a video that is kept whole. */ clip: Clip | null };
 
 /** a c e / b d f, as a canvas takes it. */
 export type Matrix = [a: number, b: number, c: number, d: number, e: number, f: number];
@@ -72,7 +72,7 @@ const rotate = (by: number): Matrix => [Math.cos(by), Math.sin(by), -Math.sin(by
 export const turnOf = (look: Look) => ((look.quarter * 90 + look.angle) * Math.PI) / 180;
 
 export function untouched(size: Size): Edit {
-  return { look: { quarter: 0, angle: 0, mirrored: false, crop: { x: 0, y: 0, ...size } }, strokes: [], items: [] };
+  return { look: { quarter: 0, angle: 0, mirrored: false, crop: { x: 0, y: 0, ...size } }, strokes: [], items: [], clip: null };
 }
 
 export function isUntouched(edit: Edit, size: Size): boolean {
@@ -192,6 +192,7 @@ export function mirror(edit: Edit, size: Size): Edit {
   const next: Look = { ...look, quarter: (4 - look.quarter) % 4, angle: look.angle ? -look.angle : 0, mirrored: !look.mirrored, crop: { ...look.crop, x: -look.crop.x } };
   const over = (p: Point): Point => ({ x: size.width - p.x, y: p.y });
   return {
+    ...edit,
     look: next,
     strokes: edit.strokes.map((s) => ({ ...s, points: s.points.map(over) })),
     // Seen at angle `seen` before, it is seen at the opposite one now: a tilt leans the other way, upright stays upright.
@@ -200,6 +201,11 @@ export function mirror(edit: Edit, size: Size): Edit {
       return { ...item, ...over(item), turn: -seen - turnOf(next) };
     }),
   };
+}
+
+/** Another look for what the edit is by now. Things on the picture change sides with it. */
+export function withLook(edit: Edit, look: Look, size: Size): Edit {
+  return { ...(edit.look.mirrored === look.mirrored ? edit : mirror(edit, size)), look };
 }
 
 // ─── What is put on the picture ───

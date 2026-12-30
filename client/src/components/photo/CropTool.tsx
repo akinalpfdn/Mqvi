@@ -3,8 +3,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  chain, cropOfRatio, mirror, moveCrop, quarterTurn, resizeCrop, straighten, turnOf, turnedSize, turnedView, untouched,
-  type Edit, type Handle, type Point, type Size,
+  chain, cropOfRatio, mirror, moveCrop, quarterTurn, resizeCrop, straighten, turnOf, turnedSize, turnedView, untouched, withLook,
+  type Edit, type Handle, type Look, type Point, type Size,
 } from "../../utils/photoEdit";
 import PhotoCanvas from "./PhotoCanvas";
 import { useBoxSize } from "./useBoxSize";
@@ -22,18 +22,18 @@ const LEAST = 56;
 /** The slider holds at straight. */
 const STRAIGHT = 0.8;
 
-type Props = { source: CanvasImageSource; size: Size; edit: Edit; onCancel: () => void; onDone: (edit: Edit) => void };
+type Props = { source: CanvasImageSource; size: Size; edit: Edit; onCancel: () => void; /** Only the look: something may have been put on the photo meanwhile. */ onDone: (look: Look) => void };
 
 export default function CropTool({ source, size, edit, onCancel, onDone }: Props) {
   const { t } = useTranslation("chat");
-  const [draft, setDraft] = useState(edit);
+  const [look, setLook] = useState(edit.look);
+  const draft = useMemo(() => withLook(edit, look, size), [edit, look, size]);
   const [shape, setShape] = useState<(typeof RATIOS)[number]["key"]>("free");
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const room = useBoxSize(box);
   const fingers = useRef(new Map<number, Point>());
   const grab = useRef<{ handle: Handle | null; look: Edit["look"]; at: Point; span: number } | null>(null);
 
-  const { look } = draft;
   const { crop } = look;
   const turn = turnOf(look);
   const whole = turnedSize(size, turn);
@@ -49,7 +49,7 @@ export default function CropTool({ source, size, edit, onCancel, onDone }: Props
     // Once more on the same one lays it down or stands it up.
     const lies = next.key === shape ? crop.width < crop.height : crop.width >= crop.height;
     setShape(next.key);
-    if (next.ratio) setDraft({ ...draft, look: { ...look, crop: cropOfRatio(lies ? next.ratio : 1 / next.ratio, look, size) } });
+    if (next.ratio) setLook({ ...look, crop: cropOfRatio(lies ? next.ratio : 1 / next.ratio, look, size) });
   }
 
   const middle = (): { at: Point; span: number } => {
@@ -86,7 +86,7 @@ export default function CropTool({ source, size, edit, onCancel, onDone }: Props
       }
       next = moveCrop(next, by, size, turn);
     }
-    setDraft({ ...draft, look: { ...look, crop: next } });
+    setLook({ ...look, crop: next });
   }
 
   function handleEnd(e: React.PointerEvent) {
@@ -112,16 +112,16 @@ export default function CropTool({ source, size, edit, onCancel, onDone }: Props
       <div className="photo-panel">
         <div className="photo-row">
           <button type="button" className="shot-btn" aria-label={t("photoTurn")} title={t("photoTurn")}
-            onClick={() => setDraft({ ...draft, look: quarterTurn(look) })}>
+            onClick={() => setLook(quarterTurn(look))}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M19.5 10a8 8 0 1 0 .5 4" /></svg>
           </button>
           <input type="range" min={-45} max={45} step={0.5} value={look.angle} aria-label={t("photoStraighten")}
             onChange={(e) => {
               const angle = Number(e.target.value);
-              setDraft({ ...draft, look: straighten(look, Math.abs(angle) < STRAIGHT ? 0 : angle, size) });
+              setLook(straighten(look, Math.abs(angle) < STRAIGHT ? 0 : angle, size));
             }} />
           <button type="button" className="shot-btn" aria-label={t("photoMirror")} title={t("photoMirror")} aria-pressed={look.mirrored}
-            onClick={() => setDraft(mirror(draft, size))}>
+            onClick={() => setLook(mirror(draft, size).look)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M8.5 7 3 17h5.5zM15.5 7 21 17h-5.5z" /></svg>
           </button>
         </div>
@@ -137,10 +137,9 @@ export default function CropTool({ source, size, edit, onCancel, onDone }: Props
           <button type="button" className="photo-text-btn" onClick={() => {
             setShape("free");
             // Everything of the crop, nothing of what was put on the photo.
-            const upright = look.mirrored ? mirror(draft, size) : draft;
-            setDraft({ ...upright, look: untouched(size).look });
+            setLook(untouched(size).look);
           }}>{t("photoReset")}</button>
-          <button type="button" className="shot-done" onClick={() => onDone(draft)}>{t("photoDone")}</button>
+          <button type="button" className="shot-done" onClick={() => onDone(look)}>{t("photoDone")}</button>
         </div>
       </div>
     </>

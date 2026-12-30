@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { boxOf, nameOfShot, readShot, ShotCamera, shotFailure, type Ending, type Flash, type Lens, type NativeShot, type ShotFailure } from "../../native/shotCamera";
 import { discardVideo, discardVideos, hasVideoEdit, isPhoneVideo, urlOfVideo, type Media, type PhoneVideo } from "../../native/videoEdit";
-import type { ShotRequest } from "../../stores/shotCameraStore";
+import { useShotCameraStore, type ShotRequest } from "../../stores/shotCameraStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useVoiceStore } from "../../stores/voiceStore";
@@ -180,7 +180,8 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null,
       setRecordedMs(0);
       // The editor makes it fit, so a small limit does not have to end it early.
       await ShotCamera.record({ maxBytes: hasVideoEdit() ? Math.max(request.maxBytes, MAX_FILE_SIZE) : request.maxBytes });
-      if (!isHeld()) stop();
+      // What asked it to stop before it ran was not heard.
+      if (!isHeld() || useShotCameraStore.getState().isWithdrawn) stop();
     } catch (err) {
       isRecording.current = false;
       if (!isMounted.current) return;

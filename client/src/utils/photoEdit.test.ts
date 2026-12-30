@@ -116,7 +116,7 @@ describe("a mirror", () => {
 
   it("should swap left and right as seen, also in a turned and cropped picture", () => {
     const look = straighten(quarterTurn({ ...untouched(size).look, crop: { x: 30, y: -20, width: 200, height: 120 } }), 8, size);
-    const edit: Edit = { look, strokes: [{ tool: "pen", color: "red", width: 4, points: [{ x: 120, y: 90 }] }], items: [stamp({ x: 180, y: 140, turn: 0.4 })] };
+    const edit: Edit = { look, strokes: [{ tool: "pen", color: "red", width: 4, points: [{ x: 120, y: 90 }] }], items: [stamp({ x: 180, y: 140, turn: 0.4 })], clip: null };
     const after = mirror(edit, size);
     const flip = (p: { x: number; y: number }) => [look.crop.width - p.x, p.y] as const;
     near(content(after, 210, 95), ...flip(content(edit, 210, 95)));
@@ -128,8 +128,13 @@ describe("a mirror", () => {
     expect(isInside(after.look.crop, size, turnOf(after.look))).toBe(true);
   });
 
+  it("should keep what was cut off a video, and its silence", () => {
+    const clip = { startMs: 1000, endMs: 3000, isMuted: true };
+    expect(mirror({ ...untouched(size), clip }, size).clip).toEqual(clip);
+  });
+
   it("should undo itself", () => {
-    const edit: Edit = { look: quarterTurn(untouched(size).look), strokes: [], items: [stamp({ turn: 1 })] };
+    const edit: Edit = { look: quarterTurn(untouched(size).look), strokes: [], items: [stamp({ turn: 1 })], clip: null };
     const twice = mirror(mirror(edit, size), size);
     expect(twice.look.mirrored).toBe(false);
     expect(twice.items[0].x).toBeCloseTo(100);

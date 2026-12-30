@@ -6,7 +6,7 @@ vi.mock("../../native/shotCamera", async (load) => ({ ...await load<typeof impor
 const files = vi.hoisted(() => ({ openPhoto: vi.fn(), finishPhoto: vi.fn() }));
 vi.mock("../../utils/photoFile", () => files);
 const phone = vi.hoisted(() => ({
-  probe: vi.fn(), render: vi.fn(), copy: vi.fn(), cancel: vi.fn(), discard: vi.fn(), progress: undefined as undefined | ((event: { part: number }) => void), read: [] as string[],
+  probe: vi.fn(), render: vi.fn(), addFrame: vi.fn<(frame: { ms: number }) => Promise<{ path: string }>>(async () => ({ path: "/shots/cat.frames" })), copy: vi.fn(), cancel: vi.fn(), discard: vi.fn(), progress: undefined as undefined | ((event: { part: number }) => void), read: [] as string[],
 }));
 vi.mock("@capacitor/core", async (load) => {
   const real = await load<typeof import("@capacitor/core")>();
@@ -34,6 +34,7 @@ import { useConfirmStore } from "../../stores/confirmStore";
 import { useMemberStore } from "../../stores/memberStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useRoleStore } from "../../stores/roleStore";
+import { resetPhotoSessions } from "../../stores/photoSessionStore";
 import { useShotCameraStore, type ShotResult } from "../../stores/shotCameraStore";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -73,22 +74,24 @@ async function drag(...points: [number, number][]) {
   await settle();
 }
 
-function compose(over: Partial<ChatContextValue> = {}) {
+function conversation(over: Partial<ChatContextValue> = {}) {
   const value = {
     mode: "channel", channelId: "ch", channelName: "general", serverId: "s", members, canSend: true, sendMessage, sendSticker: vi.fn(), sendTyping: vi.fn(),
     setReplyingTo: vi.fn(), replyingTo: null, addFilesRef: { current: null }, messages: [], ...over,
   } as unknown as ChatContextValue;
-  render(<ChatContext.Provider value={value}>
+  return <ChatContext.Provider value={value}>
     <ChatCommandActionsProvider value={{ sendPresenceUpdate: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }}>
       <MessageInput openSearch={vi.fn()} />
     </ChatCommandActionsProvider>
-  </ChatContext.Provider>);
+  </ChatContext.Provider>;
 }
+const compose = (over: Partial<ChatContextValue> = {}) => render(conversation(over));
 async function shoot(result: Partial<ShotResult>, over: Partial<ChatContextValue> = {}) {
-  compose(over);
+  const view = compose(over);
   openCamera.mockResolvedValueOnce({ files: [], system: false, ...result });
   await press("Attach file");
   await press("Camera");
+  return { go: async (to: Partial<ChatContextValue> = {}) => { view.rerender(conversation(to)); await settle(); } };
 }
 /** What the photo's file is made from, by its name. */
 async function sentEdits(): Promise<Record<string, Edit>> {
@@ -127,6 +130,7 @@ beforeEach(async () => {
   useAuthStore.setState({ user: { id: "me", username: "me" } as User });
   useUIStore.setState({ singleConversation: false });
   useMobileStore.setState({ drafts: {} });
+  resetPhotoSessions();
   useMemberStore.setState({ membersByServer: { s: members } });
   useRoleStore.setState({ rolesByServer: { s: [] } });
   useStickerStore.setState({ available: true });
@@ -301,7 +305,7 @@ describe("a video of the phone", () => {
   });
 
   it("should draw what stands still as one picture and hand over a moving sticker by its frames", async () => {
-    const image = { duration: 120_000, close: vi.fn() };
+    const image = { duration: 120_000, displayWidth: 100, displayHeight: 100, close: vi.fn() };
     vi.stubGlobal("ImageDecoder", class {
       completed = Promise.resolve();
       tracks = { ready: Promise.resolve(), selectedTrack: { frameCount: 2 } };
@@ -325,7 +329,9 @@ describe("a video of the phone", () => {
     const [still, sticker] = job().layers;
     expect(still).toEqual({ data: btoa("png") });
     const near = (value: number): number => expect.closeTo(value, 3);
-    expect(sticker).toMatchObject({ x: near(540), y: near(960), width: near(388.8), height: near(388.8), turn: near(0), frames: [{ ms: 120 }, { ms: 120 }] });
+    expect(sticker).toMatchObject({ x: near(540), y: near(960), width: near(388.8), height: near(388.8), turn: near(0), frames: "/shots/cat.frames" });
+    expect(phone.addFrame.mock.calls.map(([frame]) => frame.ms)).toEqual([120, 120]);
+    await vi.waitFor(() => expect(phone.discard).toHaveBeenCalledWith({ path: "/shots/cat.frames" }));
   });
 
   it("should try again finer less when the phone made it too large, and say so when it never fits", async () => {
@@ -383,6 +389,45 @@ describe("a video of the phone", () => {
     await press("Close");
     await act(async () => { useConfirmStore.getState().confirm(); });
     expect(phone.discard.mock.calls.slice(1)).toEqual([[{ path: "/shots/2.mp4" }], [{ path: "content://3" }]]);
+  });
+
+  it("should look at every video before it goes, also one that was not opened yet", async () => {
+    let answer!: (value: unknown) => void;
+    phone.probe.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValue({ ...facts, isPlain: false });
+    await shoot({ files: [film({ path: "/shots/1.mp4" }), film({ path: "/shots/2.mp4", from: "gallery", size: 900 * MB })] });
+    fireEvent.click(button("Send"));
+    await act(async () => answer({ ...facts, isPlain: false }));
+    await settle();
+    expect(phone.render.mock.calls.map(([made]) => made.path)).toEqual(["/shots/1.mp4", "/shots/2.mp4"]);
+    expect(phone.read).toEqual(["/shots/made.mp4", "/shots/made.mp4"]);
+    expect(sentFiles()[0]).toHaveLength(2);
+  });
+
+  it("should not begin a video that was stopped while its layers were still being drawn", async () => {
+    let drawn!: () => void;
+    vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementation((done) => { drawn = () => done(new Blob(["png"], { type: "image/png" })); });
+    await shoot({ files: [film()] });
+    await press("Draw");
+    await drag([100, 100], [200, 300]);
+    await press("Done");
+    await press("Send");
+    fireEvent.click(within(screen.getByRole("progressbar", { name: "Preparing the video" })).getByRole("button", { name: "Cancel" }));
+    await act(async () => drawn());
+    await settle();
+    expect(phone.render).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(editor()).toBeInTheDocument();
+  });
+
+  it("should keep the cut and the silence of a mirrored video", async () => {
+    await shoot({ files: [film()] });
+    await press("Without sound");
+    await press("Crop and turn");
+    await press("Mirror");
+    await press("Done");
+    expect(button("Without sound")).toHaveAttribute("aria-pressed", "true");
+    await press("Send");
+    expect(job()).toMatchObject({ sound: false });
   });
 
   it("should send one the phone cannot open as it is", async () => {
@@ -490,6 +535,21 @@ describe("working on a photo", () => {
     expect([edits["a.jpg"].strokes.length, edits["a.jpg"].items.length, edits["b.jpg"].items.length]).toEqual([1, 1, 0]);
   });
 
+  it("should keep a sticker that arrives while the photo is being cropped, on its place in the mirror", async () => {
+    let arrive!: (picture: unknown) => void;
+    stamps.stickerStamp.mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
+    await shoot({ files: [photo("a.jpg")] });
+    await press("Emoji and stickers");
+    fireEvent.click(screen.getByText("cat"));
+    await press("Crop and turn");
+    await press("Mirror");
+    await act(async () => arrive({ picture: {}, width: 10, height: 10 }));
+    await press("Done");
+    const { "a.jpg": edit } = await sentEdits();
+    expect(edit.look.mirrored).toBe(true);
+    expect(edit.items).toHaveLength(1);
+  });
+
   it("should say so when a sticker cannot be read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     stamps.stickerStamp.mockRejectedValue(new Error("offline"));
@@ -537,6 +597,19 @@ describe("working on a photo", () => {
   });
 });
 
+describe("when the message takes none of the finished files", () => {
+  it("should stay open and send nothing", async () => {
+    const huge = Object.defineProperty(photo("huge.jpg"), "size", { value: 200 * 1024 * 1024 });
+    files.finishPhoto.mockResolvedValueOnce(huge);
+    await shoot({ files: [photo("a.jpg")] });
+    await press("Send");
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(toasts()).toHaveLength(1);
+    expect(editor()).toBeInTheDocument();
+    expect(button("Send")).toHaveAttribute("aria-busy", "false");
+  });
+});
+
 describe("the ways into the editor", () => {
   const inputs = () => [...document.querySelectorAll<HTMLInputElement>(".input-box input[type=file]")];
   const choose = async (input: HTMLInputElement, ...chosen: File[]) => {
@@ -563,7 +636,7 @@ describe("the ways into the editor", () => {
     await press("Attach file");
     await press("Files");
     expect(editor()).toBeNull();
-    expect(picker.pickNative).toHaveBeenLastCalledWith("files", expect.any(Number), 10, false);
+    expect(picker.pickNative).toHaveBeenLastCalledWith("files", 10, expect.objectContaining({ maxBytes: expect.any(Number) }), false);
     await press("Send");
     expect(sentFiles()).toEqual([["scan.jpg"]]);
   });
@@ -595,5 +668,86 @@ describe("the ways into the editor", () => {
     fireEvent.change(caption(), { target: { value: "hi" } });
     expect(camera()).toHaveAttribute("data-hidden", "true");
     expect(camera()).toHaveAttribute("inert");
+  });
+});
+
+describe("when the user goes to another conversation", () => {
+  const other = { channelId: "other", channelName: "random" };
+
+  it("should keep the photos and what was done to them, with the way back, for this one alone", async () => {
+    const { go } = await shoot({ files: [photo("a.jpg")] });
+    await press("Draw");
+    await drag([100, 100], [200, 300]);
+    await press("Done");
+    await go(other);
+    expect(editor()).toBeNull();
+    await go();
+    expect(editor()).toBeInTheDocument();
+    await press("Undo");
+    await press("Redo");
+    expect((await sentEdits())["a.jpg"].strokes).toHaveLength(1);
+    expect(editor()).toBeNull();
+  });
+
+  it("should close the camera, and keep what it brings for the conversation that asked", async () => {
+    let bring!: (result: ShotResult) => void;
+    const view = compose();
+    openCamera.mockReturnValueOnce(new Promise((resolve) => { bring = resolve; }));
+    await press("Attach file");
+    await press("Camera");
+    const [request] = openCamera.mock.lastCall!;
+    const withdraw = vi.spyOn(useShotCameraStore.getState(), "withdraw");
+    view.rerender(conversation(other));
+    expect(withdraw).toHaveBeenCalledWith(request);
+    await act(async () => bring({ files: [photo("a.jpg")], system: false }));
+    expect(editor()).toBeNull();
+    view.rerender(conversation());
+    await settle();
+    expect(editor()).toBeInTheDocument();
+  });
+
+  it("should send what was on its way, once, and show how far it is to whoever comes back", async () => {
+    let make!: (file: File) => void;
+    files.finishPhoto.mockReturnValueOnce(new Promise((resolve) => { make = resolve; }));
+    const { go } = await shoot({ files: [photo("a.jpg")] });
+    await press("Send");
+    await go(other);
+    await go();
+    expect(button("Send")).toHaveAttribute("aria-busy", "true");
+    await act(async () => make(photo("done.jpg")));
+    await settle();
+    expect(sentFiles()).toEqual([["done.jpg"]]);
+    expect(editor()).toBeNull();
+  });
+
+  it("should forget everything at sign-out", async () => {
+    const { go } = await shoot({ files: [photo("a.jpg")] });
+    await go(other);
+    act(() => resetPhotoSessions());
+    await go();
+    expect(editor()).toBeNull();
+  });
+});
+
+describe("while an earlier message is still on its way", () => {
+  it("should send the photos after it, without its text and files", async () => {
+    let arrive!: (ok: boolean) => void;
+    sendMessage.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+    picker.supportsNativePicker.mockReturnValue(true);
+    picker.pickNative.mockResolvedValueOnce({ media: [photo("scan.jpg")], skipped: [], oversized: [], surplus: [] });
+    await shoot({ files: [] });
+    await press("Attach file");
+    await press("Files");
+    fireEvent.change(document.querySelector(".input-box textarea")!, { target: { value: "first" } });
+    await press("Send");
+    openCamera.mockResolvedValueOnce({ files: [photo("a.jpg")], system: false });
+    await press("Attach file");
+    await press("Camera");
+    await press("Send");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    await act(async () => arrive(true));
+    await settle();
+    expect(sendMessage.mock.calls.map(([text]) => text)).toEqual(["first", ""]);
+    expect(sentFiles()).toEqual([["scan.jpg"], ["done-a.jpg"]]);
   });
 });

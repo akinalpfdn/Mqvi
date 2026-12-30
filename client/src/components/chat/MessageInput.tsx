@@ -9,6 +9,7 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
+import { usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
@@ -68,6 +69,16 @@ function CameraIcon({ size = 22 }: { size?: number }) {
 
 const NOTHING_WRITTEN: MentionText = { text: "", mentions: [] };
 
+type Sent = {
+  /** It went out by itself, whatever text and files the composer holds. */
+  alone?: boolean;
+  files?: File[];
+  reply?: string;
+  /** Of a send that waited: what the composer held when its turn came. */
+  text?: string;
+  draftIdentity?: symbol;
+};
+
 function leftAfterSend({ text, mentions }: MentionText, sent: string): MentionText {
   const left = textLeftAfterSend(text, sent);
   // Only the front was taken off, as an edit with the cursor there.
@@ -80,10 +91,10 @@ function MessageInput(props: MessageInputProps) {
   const phone = useUIStore((s) => s.singleConversation);
   const identity = draftKey(owner ?? "", mode, channelId ?? "");
   const draftId = (phone || mode === "group") && channelId && owner ? identity : null;
-  return <Composer key={identity} {...props} draftId={draftId} />;
+  return <Composer key={identity} {...props} identity={identity} draftId={draftId} />;
 }
 
-function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string | null }) {
+function Composer({ openSearch, identity, draftId }: MessageInputProps & { identity: string; draftId: string | null }) {
   const { t } = useTranslation("chat");
   const executeCommandAction = useComposerCommands(openSearch);
   const {
@@ -109,6 +120,11 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const owner = useAuthStore((s) => s.user?.id);
   const draft = useMobileStore((s) => draftId ? s.drafts[draftId] : undefined);
   const [local, setLocal] = useState<MentionText>(NOTHING_WRITTEN);
+  const localNow = useRef(local);
+  function putLocal(next: MentionText) {
+    localNow.current = next;
+    setLocal(next);
+  }
   const { text: content, mentions } = draftId ? draft ?? NOTHING_WRITTEN : local;
   // Kept out of the draft: the field's own undo goes no further back than this mount.
   const undoRef = useRef<MentionText>(undefined);
@@ -117,7 +133,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     undoRef.current = next.before;
     const { text, mentions } = next;
     if (draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
-    else setLocal({ text, mentions });
+    else putLocal({ text, mentions });
   }
   function edit(change: TextEdit) {
     const edited = editMentions(readWritten(), change, { members, roles });
@@ -127,7 +143,14 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const [isSending, setIsSending] = useState(false);
   const sending = useRef(false);
   const running = useRef<Promise<unknown>>(Promise.resolve());
-  const stickerQueue = useRef<Promise<void>>(Promise.resolve());
+  /** What is being sent and may not be sent again with the next message. */
+  const inFlight = useRef<{ files: File[]; reply?: string } | null>(null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const isGone = useRef(false);
+  useEffect(() => {
+    isGone.current = false;
+    return () => { isGone.current = true; };
+  }, []);
   const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
     useUploadProgress();
 
@@ -167,7 +190,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
   const { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
-    useComposerFiles(() => { dock.close(); setShowAttachSheet(false); });
+    useComposerFiles(identity, () => { dock.close(); setShowAttachSheet(false); });
 
   useEffect(() => {
     // On touch, auto-focusing on every channel/DM switch yanks the soft keyboard open unprompted.
@@ -206,20 +229,19 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   }, [content, manualHeight]);
 
   /** `alone`: it went out by itself, so only the reply it answered goes. */
-  function clearInput(sentContent = content, alone = false, sentFiles = files) {
+  function clearInput(sentContent = content, alone = false, sentFiles = files, draftIdentity = draft?.identity, reply = replyingTo?.id) {
     if (draftId) {
       if (useAuthStore.getState().user?.id !== owner) return;
       useMobileStore.getState().updateDraft(draftId, (current) => {
-        if (current.identity !== draft?.identity) return current;
+        if (current.identity !== draftIdentity) return current;
         const left = alone ? current : leftAfterSend(current, sentContent);
-        const reply = current.reply?.id === replyingTo?.id ? null : current.reply;
-        return { ...current, ...left, reply };
+        return { ...current, ...left, reply: current.reply?.id === reply ? null : current.reply };
       });
       if (alone) return;
     } else {
       setReplyingTo(null);
       if (alone) return;
-      setLocal((current) => leftAfterSend(current, sentContent));
+      putLocal(leftAfterSend(localNow.current, sentContent));
     }
     undoRef.current = undefined;
     clearSentFiles(sentFiles);
@@ -254,36 +276,65 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     await submit(messageContent, files);
   }
 
-  async function submit(text: string, attachments: File[]) {
+  async function submit(text: string, attachments: File[], from: Partial<Sent> = {}): Promise<boolean> {
     // Before the upload bar is touched: it belongs to the send that is running.
-    if (sending.current) return;
+    if (sending.current) return false;
     const upload = attachments.length && !sendsInBackground ? beginUpload() : undefined;
-    await runSend(() => sendMessage(text, attachments, replyingTo?.id, upload), { files: attachments }).finally(() => endUpload(upload));
+    const reply = "reply" in from ? from.reply : replyingTo?.id;
+    return runSend(() => sendMessage(text, attachments, reply, upload), { ...from, files: attachments, reply }).finally(() => endUpload(upload));
+  }
+
+  /** One after another, and after what is still being sent: a group sends one thing at a time, and nothing may be lost. */
+  function inOrder(send: () => Promise<unknown>) {
+    queue.current = queue.current.then(async () => {
+      while (sending.current) await running.current;
+      await send();
+    }).catch((err) => console.error("[MessageInput] a send failed:", err));
   }
 
   /** From the photo editor. The composer holds them while they are sent, so what fails to go is still there. */
   function sendPhotos(photos: File[]) {
-    if (useAuthStore.getState().user?.id !== owner) return;
-    photoEditor?.close();
-    void submit(mentionsToTokens(content, mentions).trim(), acceptFiles(photos));
+    const isOwner = () => useAuthStore.getState().user?.id === owner;
+    if (!isOwner()) return;
+    const before = inFlight.current;
+    const attachments = acceptFiles(photos).filter((file) => !before?.files.includes(file));
+    const { change, close } = usePhotoSessionStore.getState();
+    // Refused, and said so: nothing to send, and they stay in the editor.
+    if (!photos.some((photo) => attachments.includes(photo))) return change(identity, () => ({ part: null }));
+    close(identity);
+    const reply = before?.reply === replyingTo?.id ? undefined : replyingTo?.id;
+    inOrder(async () => {
+      if (!isOwner()) return;
+      // By now the text of what went before is gone from it.
+      const kept = draftId ? useMobileStore.getState().drafts[draftId] : undefined;
+      const { text, mentions: named } = draftId ? kept ?? NOTHING_WRITTEN : localNow.current;
+      const isSent = await submit(mentionsToTokens(text, named).trim(), attachments, { text, draftIdentity: kept?.identity, reply });
+      // Nobody holds them any more.
+      if (!isSent && isGone.current && isOwner()) usePhotoSessionStore.getState().add(identity, attachments);
+    });
   }
 
   /** A GIF or a sticker: a message of its own, whatever text and files the composer holds. */
-  const submitAlone = (send: () => Promise<boolean>) => runSend(send, { alone: true });
+  const submitAlone = (send: () => Promise<boolean>) => runSend(send, { alone: true, reply: replyingTo?.id });
 
-  async function runSend(send: () => Promise<boolean>, sent: { alone?: boolean; files?: File[] }) {
-    if (sending.current) return;
+  async function runSend(send: () => Promise<boolean>, sent: Sent): Promise<boolean> {
+    if (sending.current) return false;
     sending.current = true;
+    inFlight.current = { files: sent.files ?? [], reply: sent.reply };
+    let isSent = false;
     setIsSending(true);
     try {
       const attempt = send();
       running.current = attempt.catch(() => false);
-      if (await attempt) clearInput(content, sent.alone, sent.files);
+      isSent = await attempt;
+      if (isSent) clearInput(sent.text ?? content, sent.alone, sent.files, "draftIdentity" in sent ? sent.draftIdentity : draft?.identity, sent.reply);
     } finally {
       sending.current = false;
+      inFlight.current = null;
       setIsSending(false);
     }
     if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
+    return isSent;
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -389,14 +440,10 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     await submitAlone(() => sendMessage(url, [], replyingTo?.id));
   }
 
-  /** One after another, and after what is still being sent: a group sends one thing at a time, and no tap may be lost. */
   function handleStickerSelect(sticker: Sticker) {
     if (!sendSticker) return;
     const reply = replyingTo?.id;
-    stickerQueue.current = stickerQueue.current.then(async () => {
-      while (sending.current) await running.current;
-      await submitAlone(() => sendSticker(sticker, reply));
-    }).catch((err) => console.error("[MessageInput] sticker send failed:", err));
+    inOrder(() => submitAlone(() => sendSticker(sticker, reply)));
   }
 
   useKeyboardPictures(textareaRef, { onSticker: hasStickers ? handleStickerSelect : undefined, onFile: (file) => acceptFiles([file]) });
@@ -677,13 +724,13 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           </div>
         )}
         {photoEditor && (
-          <PhotoEditor files={photoEditor.files} maxFiles={photoEditor.maxFiles} maxBytes={photoEditor.maxBytes} hasStickers={hasStickers}
+          <PhotoEditor sessionKey={identity} maxFiles={photoEditor.maxFiles} maxBytes={photoEditor.maxBytes} hasStickers={hasStickers}
             recipient={mode === "channel" ? `#${channelName}` : channelName}
             caption={{
               text: content, read: readWritten, write, edit: (change) => { sendTyping(); return edit(change); },
               mentions: mode === "dm" ? undefined : { serverId, participants },
             }}
-            onCamera={photoEditor.openCamera} onAdmit={photoEditor.admit} onClose={photoEditor.close} onSend={sendPhotos} />
+            onCamera={photoEditor.openCamera} onAdmit={photoEditor.admit} onSend={sendPhotos} />
         )}
         {stickerPlace && <StickersModal place={stickerPlace} onClose={closeStickers} />}
 

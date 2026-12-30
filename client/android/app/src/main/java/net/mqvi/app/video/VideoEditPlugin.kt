@@ -24,6 +24,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -39,6 +40,7 @@ internal class VideoEditPlugin : Plugin() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var running: Job? = null
+    private val folder get() = File(activity.cacheDir, "shots")
 
     override fun load() {
         bridge.addWebViewListener(object : WebViewListener() {
@@ -86,6 +88,30 @@ internal class VideoEditPlugin : Plugin() {
         make(call) { VideoRender(context).copyWithoutPlace(source, it) }
     }
 
+    /** { path, data, ms }: puts a frame of a moving sticker behind the others in the file, or begins one. { path } */
+    @PluginMethod
+    fun addFrame(call: PluginCall) {
+        val data = call.getString("data") ?: return call.reject("data is required")
+        val ms = call.getInt("ms") ?: return call.reject("ms is required")
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val file = call.getString("path")?.let(::own) ?: File(folder.apply { mkdirs() }, "${UUID.randomUUID()}.frames")
+                    FrameFile.add(file, ms, Base64.decode(data, Base64.DEFAULT))
+                    file
+                }
+                call.resolve(JSObject().put("path", file.path))
+            } catch (e: Exception) {
+                call.reject("The frame cannot be kept: ${e.message}", if (activity.cacheDir.usableSpace < SPARE_BYTES) "storage" else "failed")
+            }
+        }
+    }
+
+    /** Only a file of ours is read or written on the page's word. */
+    private fun own(path: String) = File(path).also {
+        if (it.canonicalFile.parentFile != folder.canonicalFile) throw IOException("not a file of the editor")
+    }
+
     @PluginMethod
     fun cancel(call: PluginCall) {
         running?.cancel()
@@ -97,7 +123,7 @@ internal class VideoEditPlugin : Plugin() {
         val next = scope.launch {
             // One at a time: a phone has few encoders.
             before?.cancelAndJoin()
-            val file = File(File(activity.cacheDir, "shots").apply { mkdirs() }, "${UUID.randomUUID()}.mp4")
+            val file = File(folder.apply { mkdirs() }, "${UUID.randomUUID()}.mp4")
             try {
                 how(file)
                 call.resolve(JSObject().put("path", file.path).put("size", file.length()).put("mimeType", "video/mp4"))
@@ -130,13 +156,11 @@ internal class VideoEditPlugin : Plugin() {
     }
 
     private fun layer(from: JSONObject): VideoLayer {
-        fun bytes(of: JSONObject) = Base64.decode(of.getString("data"), Base64.DEFAULT)
-        val frames = from.optJSONArray("frames") ?: return bytes(from).let {
+        if (!from.has("frames")) return Base64.decode(from.getString("data"), Base64.DEFAULT).let {
             VideoLayer.Still(checkNotNull(BitmapFactory.decodeByteArray(it, 0, it.size)) { "a layer that is no picture" })
         }
-        val all = List(frames.length()) { frames.getJSONObject(it) }
         fun number(key: String) = from.getDouble(key).toFloat()
-        return VideoLayer.Moving(MovingPicture(all.map(::bytes), all.map { it.getInt("ms") }),
+        return VideoLayer.Moving(MovingPicture(FrameFile(own(from.getString("frames")))),
             number("x"), number("y"), number("width"), number("height"), Math.toDegrees(from.getDouble("turn")).toFloat())
     }
 

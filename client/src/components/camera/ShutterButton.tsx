@@ -22,7 +22,12 @@ export default function ShutterButton({ disabled, isRecording, onPhoto, onHold, 
   const press = useRef<{ id: number; y: number; timer: number; held: boolean } | null>(null);
 
   function handleDown(e: React.PointerEvent<HTMLButtonElement>) {
-    if (disabled || press.current || e.button !== 0) return;
+    if (disabled || e.button !== 0) return;
+    if (press.current) {
+      // A second finger. The first one of a new touch means that the last lift was never told.
+      if (!e.isPrimary) return;
+      clearTimeout(press.current.timer);
+    }
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const now = { id: e.pointerId, y: e.clientY, held: false, timer: 0 };
     now.timer = window.setTimeout(() => {
@@ -51,15 +56,17 @@ export default function ShutterButton({ disabled, isRecording, onPhoto, onHold, 
       type="button"
       className="shot-shutter"
       data-recording={isRecording}
-      disabled={disabled && !isRecording}
+      // Not `disabled`: such a button may not hear of the finger that is still on it.
+      aria-disabled={disabled && !isRecording}
       aria-label={t(isRecording ? "shotStop" : "shotTake")}
       onPointerDown={handleDown}
       onPointerMove={handleMove}
       onPointerUp={(e) => end(e, true)}
       onPointerCancel={(e) => end(e, false)}
+      onLostPointerCapture={(e) => end(e, false)}
       onContextMenu={(e) => e.preventDefault()}
       // Keyboard and screen readers have no pointer: a photo.
-      onClick={(e) => { if (e.detail === 0) onPhoto(); }}
+      onClick={(e) => { if (e.detail === 0 && !disabled) onPhoto(); }}
     >
       <span />
     </button>

@@ -34,8 +34,8 @@ type Picture = { data: string };
 export type VideoLayer =
   /** As large as the video. */
   | Picture
-  /** In the pixels of the finished video, turned clockwise in radians. Android gets it in frames, iOS the file. */
-  | ({ x: number; y: number; width: number; height: number; turn: number } & (Picture | { frames: (Picture & { ms: number })[] }));
+  /** In the pixels of the finished video, turned clockwise in radians. Android gets the file its frames were put into, iOS the sticker. */
+  | ({ x: number; y: number; width: number; height: number; turn: number } & (Picture | { frames: string }));
 
 export type VideoJob = {
   path: string;
@@ -57,6 +57,8 @@ type Made = { path: string; size: number; mimeType: string };
 type VideoEditPlugin = {
   probe(options: { path: string; frames: number; frameEdge: number; posterEdge: number }): Promise<VideoFacts>;
   render(job: VideoJob): Promise<Made>;
+  /** Android: puts a frame of a moving sticker behind the others in `path`, or begins a new file. */
+  addFrame(options: Picture & { path?: string; ms: number }): Promise<{ path: string }>;
   /** The same video without the place it was filmed at. */
   copy(options: { path: string }): Promise<Made>;
   cancel(): Promise<void>;

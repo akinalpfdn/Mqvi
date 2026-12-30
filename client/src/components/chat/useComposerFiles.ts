@@ -1,24 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatContext } from "../../hooks/useChatContext";
 import { useToastStore } from "../../stores/toastStore";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_E2EE_FILE_SIZE, MAX_FILE_SIZE } from "../../utils/constants";
 import { useDMStore } from "../../stores/dmStore";
-import { validateFiles } from "../../utils/fileValidation";
+import { pickLimit, tooLargeNotices } from "../../utils/fileLimits";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { useServerStore, selectServerE2EE } from "../../stores/serverStore";
-import { hasVideoEdit, isPhoneVideo, type Media } from "../../native/videoEdit";
+import { discardVideos, type Media } from "../../native/videoEdit";
 import { hasShotCamera } from "../../native/shotCamera";
-import { useShotCameraStore } from "../../stores/shotCameraStore";
+import { useAuthStore } from "../../stores/authStore";
+import { usePhotoSessionStore } from "../../stores/photoSessionStore";
+import { useShot } from "../../hooks/useShot";
 import { releaseNativeFile, supportsNativePicker, type PickKind } from "../../utils/nativePicker";
 import { useNativePick } from "../../hooks/useNativePick";
 
-export function useComposerFiles(closePicker: () => void) {
+/** `conversation` names it in photoSessionStore. */
+export function useComposerFiles(conversation: string, closePicker: () => void) {
   const { t } = useTranslation("chat");
   const { mode, channelId, serverId, addFilesRef } = useChatContext();
   const addToast = useToastStore((s) => s.addToast);
   const notifyRejected = useFileRejectionNotice();
   const pickNative = useNativePick();
+  const owner = useAuthStore((s) => s.user?.id);
   // Both selectors return a boolean, so the composer re-renders when encryption flips — not on
   // every unrelated DM-list or server-list update.
   // undefined = the channel list has not arrived yet, which is not the same as "not encrypted".
@@ -29,7 +33,8 @@ export function useComposerFiles(closePicker: () => void) {
   const channelE2EE = useServerStore(selectServerE2EE(serverId ?? activeServerId));
   const [files, setFiles] = useState<File[]>([]);
   /** From the camera or the gallery, to be looked at and worked on first. */
-  const [taken, setTaken] = useState<Media[] | null>(null);
+  const isEditing = usePhotoSessionStore((s) => conversation in s.sessions);
+  const openShot = useShot();
   const current = useRef<File[]>([]);
   const replace = useCallback((next: File[]) => {
     current.current = next;
@@ -42,17 +47,16 @@ export function useComposerFiles(closePicker: () => void) {
   const isEncrypted =
     mode === "dm" ? (dmE2EE ?? true) : mode === "channel" ? (channelE2EE ?? true) : false;
   const attachmentLimit = isEncrypted ? MAX_E2EE_FILE_SIZE : MAX_FILE_SIZE;
+  const limit = useMemo(() => ({ maxBytes: attachmentLimit, isEncrypted }), [attachmentLimit, isEncrypted]);
 
-  /** The files of `incoming` that the message still takes, beside `held` more. Says what it refused. */
+  /** The files of `incoming` that the message still takes, beside `held` more. The editor's may be larger. Says what it refused. */
   const admit = useCallback(
-    <T extends Media>(incoming: T[], held = 0): T[] => {
-      // The editor makes a phone's own video fit.
-      const { rejected } = validateFiles(incoming.filter((one): one is T & File => !isPhoneVideo(one)), attachmentLimit);
-      const accepted = incoming.filter((one) => isPhoneVideo(one) || !rejected.includes(one));
-      notifyRejected(rejected, {
-        reason: isEncrypted ? "e2eeSize" : "size",
-        maxBytes: attachmentLimit,
-      });
+    <T extends Media>(incoming: T[], held = 0, isForEditor = false): T[] => {
+      const limitOf = (one: T) => (one instanceof File ? pickLimit(one.type, limit, isForEditor) : null);
+      const isTooLarge = (one: T) => one.size > (limitOf(one)?.maxBytes ?? Infinity);
+      const accepted = incoming.filter((one) => !isTooLarge(one));
+      const tooLarge = incoming.filter(isTooLarge).map((one) => ({ name: one.name, limit: limitOf(one) ?? limit }));
+      for (const { files, rejection } of tooLargeNotices(tooLarge)) notifyRejected(files, rejection);
       if (accepted.length === 0) return [];
 
       // Native callbacks and paste can finish in one frame. Apply the limit to
@@ -63,7 +67,7 @@ export function useComposerFiles(closePicker: () => void) {
       }
       return accepted.slice(0, room);
     },
-    [attachmentLimit, isEncrypted, notifyRejected]
+    [limit, notifyRejected]
   );
 
   // Every way a file enters the composer — drop zone, paste, picker, camera — funnels through here,
@@ -95,14 +99,16 @@ export function useComposerFiles(closePicker: () => void) {
     const room = MAX_ATTACHMENTS_PER_MESSAGE - files.length;
     if (room <= 0) return addToast("info", t("shotFull"));
     const isForEditor = kind !== "files";
-    void pickNative(kind, attachmentLimit, room, isForEditor && hasVideoEdit()).then((picked) => {
+    void pickNative(kind, room, limit, isForEditor).then((picked) => {
       if (isForEditor) openEditor(picked);
       else acceptFiles(picked.filter((one) => one instanceof File));
     });
   }
 
+  /** Of this conversation, also when the user is in another one by then. */
   function openEditor(media: Media[]) {
-    if (media.length) setTaken(media);
+    if (useAuthStore.getState().user?.id === owner) usePhotoSessionStore.getState().add(conversation, media);
+    else discardVideos(media);
   }
 
   /** For more beside the `held` ones. `openInput` where only the page itself can ask for the phone's own camera. */
@@ -110,7 +116,7 @@ export function useComposerFiles(closePicker: () => void) {
     if (!hasShotCamera()) return openInput();
     const room = MAX_ATTACHMENTS_PER_MESSAGE - files.length - held;
     if (room <= 0) return addToast("info", t("shotFull"));
-    void useShotCameraStore.getState().open({ maxFiles: room, maxBytes: attachmentLimit }).then((shot) => {
+    void openShot({ maxFiles: room, ...limit }).then((shot) => {
       if (shot.files.length > 0) add(shot.files);
       // The app's own camera does not open: the phone's, as before.
       if (shot.system) openInput();
@@ -144,7 +150,7 @@ export function useComposerFiles(closePicker: () => void) {
 
   /** What a browser's gallery or camera brought: to the editor, as in the app. */
   function handlePictureSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    openEditor(admit(Array.from(e.target.files ?? [])));
+    openEditor(admit(Array.from(e.target.files ?? []), 0, true));
     e.target.value = "";
   }
 
@@ -160,13 +166,11 @@ export function useComposerFiles(closePicker: () => void) {
   }
 
   /** What the photo editor works on, null while it is closed. */
-  const photoEditor = taken && {
-    files: taken,
+  const photoEditor = isEditing && {
     maxFiles: MAX_ATTACHMENTS_PER_MESSAGE - files.length,
     maxBytes: attachmentLimit,
-    close: () => setTaken(null),
     openCamera,
-    admit,
+    admit: (media: Media[], held: number) => admit(media, held, true),
   };
 
   return { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };

@@ -120,12 +120,10 @@ span.shot-btn { background: none; }
   touch-action: none;
 }
 .shot-shutter > span { width: 60px; height: 60px; border-radius: 50%; background: var(--shot-ink); }
-.shot-shutter:disabled { opacity: .45; }
+.shot-shutter[aria-disabled="true"] { opacity: .45; }
 .shot-shutter[data-recording="true"] > span { background: var(--red); scale: .5; border-radius: 26%; }
 
-.shot-zoom { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(100%, 320px); }
-.shot-zoom > input { width: 100%; min-height: 32px; accent-color: var(--primary); touch-action: none; }
-.shot-zoom > button {
+.shot-zoom {
   min-width: 48px;
   min-height: 34px;
   padding: 0 10px;
@@ -172,6 +170,6 @@ span.shot-btn { background: none; }
   .shot-hint { transition: opacity .15s; }
   .shot-shutter > span { transition: scale .18s cubic-bezier(.2,.75,.2,1), border-radius .18s, background .18s; }
   .shot-shutter:active:not([data-recording="true"]) > span { scale: .86; }
-  .shot-strip > li, .shot-done, .shot-next, .shot-time, .shot-zoom > input { animation: vpIn .18s ease-out; }
+  .shot-strip > li, .shot-done, .shot-next, .shot-time { animation: vpIn .18s ease-out; }
 }
 @keyframes shot-in { from { opacity: 0; } }

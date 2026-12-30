@@ -4,8 +4,9 @@
 import { Capacitor } from "@capacitor/core";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
 import { discardFile } from "../native/shotCamera";
-import type { Media } from "../native/videoEdit";
+import { hasVideoEdit, type Media } from "../native/videoEdit";
 import { isCapacitor } from "./constants";
+import { pickLimit, type FileLimit, type TooLarge } from "./fileLimits";
 
 /** What is asked for. "camera" is no picker's work: the app has its own (shotCameraStore), a browser its input. */
 export type PickKind = "images" | "media" | "files" | "camera";
@@ -66,7 +67,7 @@ export type PickResult = {
   /** In the picker's order. Videos are left on the phone when that was asked for. */
   media: Media[];
   skipped: string[];
-  oversized: { name: string }[];
+  oversized: TooLarge[];
   /** Picked beyond the room there was. */
   surplus: { name: string }[];
 };
@@ -74,25 +75,27 @@ export type PickResult = {
 /**
  * Opens the platform picker. Cancelling is not an error and comes back as an empty result.
  *
- * `maxBytes` is checked against the size the picker reports, before the file is read. Reading first
+ * `limit` is checked against the size the picker reports, before the file is read. Reading first
  * pulled the whole thing into the WebView — an 800MB video was fully materialised only to be
  * rejected by a 25MB cap, which is an OOM on a phone rather than a toast.
+ *
+ * `isWorkedOn`: what comes is written anew, so large photos may come too and videos stay on the phone.
  *
  * `maxFiles` is how much room there is left, handed to the OS picker so it stops the selection
  * itself. Only iOS's gallery can: the plugin's other pickers know one file or any number, so what is
  * picked beyond the room comes back as `surplus`, unread.
  */
-export async function pickNative(kind: PickKind, maxBytes: number, maxFiles: number, keepVideos = false): Promise<PickResult> {
+export async function pickNative(kind: PickKind, maxFiles: number, limit: FileLimit, isWorkedOn = false): Promise<PickResult> {
   if (maxFiles <= 0) return { media: [], skipped: [], oversized: [], surplus: [] };
   try {
-    return await runPicker(kind, maxBytes, maxFiles, keepVideos);
+    return await runPicker(kind, maxFiles, limit, isWorkedOn);
   } catch (err) {
     if (isCancellation(err)) return { media: [], skipped: [], oversized: [], surplus: [] };
     throw err;
   }
 }
 
-async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number, keepVideos: boolean): Promise<PickResult> {
+async function runPicker(kind: PickKind, maxFiles: number, limit: FileLimit, isWorkedOn: boolean): Promise<PickResult> {
   const stopsItself = kind !== "files" && Capacitor.getPlatform() === "ios";
   const options = { readData: false, limit: stopsItself || maxFiles === 1 ? maxFiles : 0 };
   const result = kind === "images" ? await FilePicker.pickImages(options)
@@ -102,7 +105,8 @@ async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number, kee
   // far more than it buys, so each file is read from its path instead.
   const media: Media[] = [];
   const skipped: string[] = [];
-  const oversized: { name: string }[] = [];
+  const oversized: TooLarge[] = [];
+  const keepsVideos = isWorkedOn && hasVideoEdit();
 
   const surplus = result.files.slice(maxFiles);
   for (const { path } of surplus) if (path) discardFile(path);
@@ -113,12 +117,13 @@ async function runPicker(kind: PickKind, maxBytes: number, maxFiles: number, kee
       continue;
     }
     const isVideo = entry.mimeType.startsWith("video/");
-    if (keepVideos && isVideo) {
+    if (keepsVideos && isVideo) {
       media.push({ path: entry.path, name: entry.name, size: entry.size, mimeType: entry.mimeType, from: "gallery" });
       continue;
     }
-    if (entry.size > maxBytes) {
-      oversized.push({ name: entry.name });
+    const own = pickLimit(entry.mimeType, limit, isWorkedOn);
+    if (entry.size > own.maxBytes) {
+      oversized.push({ name: entry.name, limit: own });
       discardFile(entry.path);
       continue;
     }

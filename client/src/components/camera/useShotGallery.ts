@@ -7,6 +7,7 @@ import { discardVideos, type Media } from "../../native/videoEdit";
 import type { ShotRequest } from "../../stores/shotCameraStore";
 import { useToastStore } from "../../stores/toastStore";
 import { MAX_FILE_SIZE } from "../../utils/constants";
+import { pickLimit, tooLargeNotices } from "../../utils/fileLimits";
 
 type Options = {
   /** The place the page keeps free for it. */
@@ -32,7 +33,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
   const [panel, setPanel] = useState<"unknown" | "none" | "row" | "growing">(() => (hasShotGallery() ? "unknown" : "none"));
   /** Every mark that stands: a file that comes for another one is not wanted. */
   const marks = useRef(new Set<string>());
-  const { maxFiles, maxBytes, photosOnly = false } = request;
+  const { maxFiles, photosOnly = false } = request;
 
   const forget = useCallback((id: string) => {
     marks.current.delete(id);
@@ -53,7 +54,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
     setArriving((now) => [...now, id]);
   });
   const failed = useEffectEvent((id: string, reason: GalleryFailure) => {
-    if (reason === "size") notifyRejected([{ name: t("photo") }], { reason: maxBytes < MAX_FILE_SIZE ? "e2eeSize" : "size", maxBytes });
+    if (reason === "size") notifyRejected([{ name: t("photo") }], { reason: "size", maxBytes: MAX_FILE_SIZE });
     else addToast("error", t(reason === "storage" ? "shotNoRoom" : "attachPickFailed"));
     drop(id);
   });
@@ -64,6 +65,11 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
       // Read in any case: that takes its file off the phone. A video stays there for the editor.
       const media: Media = isVideo ? { path, size, name, mimeType, from: "row" } : await readShot(shot);
       if (!marks.current.has(id)) return discardVideos([media]);
+      const limit = pickLimit(mimeType, request, true);
+      if (!isVideo && size > limit.maxBytes) {
+        for (const { files, rejection } of tooLargeNotices([{ name, limit }])) notifyRejected(files, rejection);
+        return drop(id);
+      }
       setArriving((now) => now.filter((one) => one !== id));
       options.onMedia(media, id);
     } catch (err) {
@@ -104,7 +110,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
     ];
     void Promise.all(handles).then(async () => {
       if (disposed) return;
-      const { shown, canGrow } = await ShotGallery.open({ box: boxOf(place), maxFiles, maxBytes, photosOnly });
+      const { shown, canGrow } = await ShotGallery.open({ box: boxOf(place), maxFiles, maxBytes: MAX_FILE_SIZE, photosOnly });
       if (!disposed) setPanel(!shown ? "none" : canGrow ? "growing" : "row");
     }).catch((err) => {
       console.error("[shotGallery] the gallery did not open:", err);
@@ -116,7 +122,7 @@ export function useShotGallery(request: ShotRequest, { place, isLarge, isCovered
       for (const handle of handles) void handle.then((h) => h.remove()).catch(() => {});
       void ShotGallery.close().catch(() => {});
     };
-  }, [place, isThere, maxFiles, maxBytes, photosOnly]);
+  }, [place, isThere, maxFiles, photosOnly]);
 
   const isOpen = panel === "row" || panel === "growing";
   useEffect(() => {

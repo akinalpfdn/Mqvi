@@ -3,7 +3,11 @@ package net.mqvi.app.video
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 
 /** From the pixels of the source to those of the result, both counted from the top left: x' = ax + cy + e, y' = bx + dy + f. */
 internal data class PixelMove(val a: Float, val b: Float, val c: Float, val d: Float, val e: Float, val f: Float) {
@@ -24,20 +28,58 @@ internal sealed interface VideoLayer {
     class Moving(val picture: MovingPicture, val x: Float, val y: Float, val width: Float, val height: Float, val turn: Float) : VideoLayer
 }
 
-/** An animated picture, frame by frame. The frames stay packed: a hundred of them open would be a hundred megabytes. */
-internal class MovingPicture(private val frames: List<ByteArray>, delaysMs: List<Int>) {
-    private val clock = FrameClock(delaysMs)
-    private var openIndex = -1
-    private lateinit var open: Bitmap
+/**
+ * The frames of an animated picture in a file, one behind the other: how long it stands in milliseconds, its length, its
+ * bytes. There can be hundreds, so only what is shown is read.
+ */
+internal class FrameFile(private val file: File) {
+    private class Place(val at: Long, val length: Int)
+
+    val delaysMs: List<Int>
+    private val places: List<Place>
 
     init {
-        require(frames.isNotEmpty() && frames.size == delaysMs.size) { "a picture without frames" }
+        val delays = mutableListOf<Int>()
+        val found = mutableListOf<Place>()
+        RandomAccessFile(file, "r").use {
+            while (it.filePointer < it.length()) {
+                delays += it.readInt()
+                val length = it.readInt()
+                if (length <= 0 || length > it.length() - it.filePointer) throw IOException("a frame that is cut off")
+                found += Place(it.filePointer, length)
+                it.seek(it.filePointer + length)
+            }
+        }
+        if (found.isEmpty()) throw IOException("a picture without frames")
+        delaysMs = delays
+        places = found
     }
+
+    fun read(index: Int): ByteArray = RandomAccessFile(file, "r").use {
+        it.seek(places[index].at)
+        ByteArray(places[index].length).also(it::readFully)
+    }
+
+    companion object {
+        fun add(file: File, delayMs: Int, frame: ByteArray) = DataOutputStream(FileOutputStream(file, true).buffered()).use {
+            it.writeInt(delayMs)
+            it.writeInt(frame.size)
+            it.write(frame)
+        }
+    }
+}
+
+/** An animated picture, of which one frame is open at a time. */
+internal class MovingPicture(private val frames: FrameFile) {
+    private val clock = FrameClock(frames.delaysMs)
+    private var openIndex = -1
+    private lateinit var open: Bitmap
 
     fun at(timeUs: Long): Bitmap {
         val index = clock.frameAt(timeUs)
         if (index != openIndex) {
-            open = checkNotNull(BitmapFactory.decodeByteArray(frames[index], 0, frames[index].size)) { "a frame that is no picture" }
+            val packed = frames.read(index)
+            open = checkNotNull(BitmapFactory.decodeByteArray(packed, 0, packed.size)) { "a frame that is no picture" }
             openIndex = index
         }
         return open

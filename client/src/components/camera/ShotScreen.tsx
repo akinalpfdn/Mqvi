@@ -1,12 +1,12 @@
 /** The app's own camera on phones. The camera's picture lies under the page, which shows only this screen meanwhile. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useNativePick } from "../../hooks/useNativePick";
 import { useConfirm } from "../../hooks/useConfirm";
-import { discardVideos, hasVideoEdit } from "../../native/videoEdit";
+import { discardVideos } from "../../native/videoEdit";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useShotCameraStore, type ShotRequest } from "../../stores/shotCameraStore";
@@ -20,8 +20,6 @@ import { useShotGallery } from "./useShotGallery";
 import "./shot.css";
 
 const OPEN_CLASS = "shot-open";
-/** The zoom slider stays this long after the last touch. */
-const ZOOM_SHOWN_MS = 2500;
 /** A finger that moved less than this meant a point to focus on. */
 const TAP_SLOP = 10;
 /** The line over the gallery, pulled this far, makes it large or low. */
@@ -53,8 +51,6 @@ function ShotScreen({ request }: { request: ShotRequest }) {
     arriving, onArriving: setArriving, onMedia: shot.addMedia, onUnpicked: shot.removeFromGallery, onLarge: setIsLarge,
   });
   const [point, setPoint] = useState<{ x: number; y: number; key: number } | null>(null);
-  const [isZooming, setIsZooming] = useState(false);
-  const zoomTimer = useRef(0);
   const pinch = useRef<{ from: number; zoom: number } | null>(null);
   const tap = useRef<{ x: number; y: number } | null>(null);
   const slideFrom = useRef(1);
@@ -67,14 +63,30 @@ function ShotScreen({ request }: { request: ShotRequest }) {
     root.classList.add(OPEN_CLASS);
     return () => root.classList.remove(OPEN_CLASS);
   }, []);
-  useEffect(() => () => clearTimeout(zoomTimer.current), []);
+
+  const isLeaving = useRef(false);
+  const isWithdrawn = useShotCameraStore((s) => s.isWithdrawn);
+  const withdraw = useEffectEvent(() => {
+    if (isLeaving.current) useConfirmStore.getState().cancel();
+    if (isRecording) return shot.stop();
+    if (!shot.isTaking) finish({ files: shot.passOn(), system: false });
+  });
+  useEffect(() => {
+    if (isWithdrawn) withdraw();
+  }, [isWithdrawn, isRecording, shot.isTaking]);
 
   async function leave() {
     if (isLarge) return setIsLarge(false);
     if (isRecording) return shot.stop();
-    if (taken.length && !await confirm({
-      message: t("shotDiscard", { count: taken.length }), confirmLabel: t("shotDiscardYes"), danger: true,
-    })) return;
+    // One that is being taken counts.
+    const count = taken.length + (shot.isTaking ? 1 : 0);
+    if (count) {
+      isLeaving.current = true;
+      const isSure = await confirm({ message: t("shotDiscard", { count }), confirmLabel: t("shotDiscardYes"), danger: true });
+      isLeaving.current = false;
+      // Closed meanwhile, the screen may be another one's.
+      if (!isSure || useShotCameraStore.getState().request !== request) return;
+    }
     finish({ files: [], system: false });
   }
   useBackHandler(() => void leave(), true, BackPriority.Layer);
@@ -83,19 +95,12 @@ function ShotScreen({ request }: { request: ShotRequest }) {
   async function openGallery() {
     if (isPicking) return;
     setIsPicking(true);
-    const media = await pickNative(request.photosOnly ? "images" : "media", request.maxBytes, request.maxFiles - taken.length, hasVideoEdit());
+    const media = await pickNative(request.photosOnly ? "images" : "media", request.maxFiles - taken.length, request, true);
     setIsPicking(false);
     // Another request may have the screen by now.
     if (!media.length) return;
     if (useShotCameraStore.getState().request === request) finish({ files: [...shot.passOn(), ...media], system: false });
     else discardVideos(media);
-  }
-
-  function zoomTo(ratio: number) {
-    shot.zoomTo(ratio);
-    setIsZooming(true);
-    clearTimeout(zoomTimer.current);
-    zoomTimer.current = window.setTimeout(() => setIsZooming(false), ZOOM_SHOWN_MS);
   }
 
   function handleTouchStart(e: React.TouchEvent) {
@@ -107,7 +112,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
 
   function handleTouchMove(e: React.TouchEvent) {
     if (pinch.current && e.touches.length === 2) {
-      zoomTo(pinch.current.zoom * distance(e.touches[0], e.touches[1]) / Math.max(1, pinch.current.from));
+      shot.zoomTo(pinch.current.zoom * distance(e.touches[0], e.touches[1]) / Math.max(1, pinch.current.from));
     } else if (tap.current && Math.hypot(e.touches[0].clientX - tap.current.x, e.touches[0].clientY - tap.current.y) > TAP_SLOP) {
       tap.current = null;
     }
@@ -123,8 +128,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
     setPoint((last) => ({ x: x - box.left, y: y - box.top, key: (last?.key ?? 0) + 1 }));
   }
 
-  // Equal steps of the slider are equal steps to the eye.
-  const span = lens ? Math.log(lens.maxZoom / lens.minZoom) : 0;
+  // Equal steps of the finger are equal steps to the eye.
   const zoomAt = (part: number, from: number) => from * Math.exp(part * (lens ? Math.log(lens.maxZoom / from) : 0));
   const hint = t(shot.isFull ? "shotFull" : request.photosOnly ? "shotPhotoHint" : shot.inCall ? "shotPhotosOnly" : "shotHint");
 
@@ -157,14 +161,9 @@ function ShotScreen({ request }: { request: ShotRequest }) {
 
       <footer className="shot-bottom">
         {lens && lens.maxZoom > lens.minZoom && (
-          <div className="shot-zoom">
-            {isZooming && <input type="range" min={0} max={1} step={0.005} aria-label={t("shotZoom")}
-              value={span ? Math.log(zoom / lens.minZoom) / span : 0}
-              onChange={(e) => zoomTo(lens.minZoom * Math.exp(Number(e.target.value) * span))} />}
-            <button type="button" aria-label={t("shotZoom")} onClick={() => zoomTo(isZooming ? 1 : zoom)}>
-              {zoom.toFixed(1).replace(/\.0$/, "")}×
-            </button>
-          </div>
+          <button type="button" className="shot-zoom" aria-label={t("shotZoomReset")} title={t("shotZoomReset")} onClick={() => shot.zoomTo(1)}>
+            {zoom.toFixed(1).replace(/\.0$/, "")}×
+          </button>
         )}
         {!isRecording && taken.length + arriving.length > 0 && (
           <div className="shot-taken">
@@ -172,7 +171,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
               shot.remove(one.id);
               if (one.galleryId) gallery.drop(one.galleryId);
             }} />
-            <button type="button" className="shot-next" disabled={arriving.length > 0} aria-label={t("shotAdd", { count: taken.length })} title={t("shotAdd", { count: taken.length })}
+            <button type="button" className="shot-next" disabled={arriving.length > 0 || shot.isTaking} aria-label={t("shotAdd", { count: taken.length })} title={t("shotAdd", { count: taken.length })}
               onClick={() => finish({ files: shot.passOn(), system: false })}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
               <span aria-hidden="true">{taken.length}</span>
@@ -191,12 +190,12 @@ function ShotScreen({ request }: { request: ShotRequest }) {
         {gallery.isThere && <div ref={setRow} className="shot-gallery" data-hidden={isRecording} data-grows={gallery.canGrow} />}
         <div className="shot-controls">
           <button type="button" className="shot-btn" aria-label={t("attachGallery")} title={t("attachGallery")} data-hidden={isRecording}
-            inert={isRecording || isPicking} disabled={shot.isFull || arriving.length > 0} onClick={() => void openGallery()}>
+            inert={isRecording || isPicking} disabled={shot.isFull || arriving.length > 0 || shot.isTaking} onClick={() => void openGallery()}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM21 15l-5-5L5 21" /><circle cx="8.5" cy="8.5" r="1.5" /></svg>
           </button>
           <ShutterButton disabled={!shot.canShoot || shot.isTaking} isRecording={isRecording} onPhoto={() => void shot.take()}
             onHold={(isHeld) => { slideFrom.current = zoom; void shot.record(isHeld); }} onRelease={shot.stop}
-            onSlide={(part) => { if (isRecording) zoomTo(zoomAt(part, slideFrom.current)); }} />
+            onSlide={(part) => { if (isRecording) shot.zoomTo(zoomAt(part, slideFrom.current)); }} />
           {lens?.canTurn ? (
             <button type="button" className="shot-btn" aria-label={t("shotTurn")} title={t("shotTurn")} onClick={shot.turn}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4M4 13a8 8 0 0 0 14.3 4M5 3v4.5h4.5M19 21v-4.5h-4.5" /></svg>

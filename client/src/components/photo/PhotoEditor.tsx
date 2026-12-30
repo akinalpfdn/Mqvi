@@ -6,8 +6,10 @@ import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useConfirm } from "../../hooks/useConfirm";
 import { isPhoneVideo, VideoEdit, type Media } from "../../native/videoEdit";
+import { usePhotoSessionStore, type PhotoItem } from "../../stores/photoSessionStore";
 import { useToastStore } from "../../stores/toastStore";
-import { apply, cropView, invert, turnOf, type Clip, type Item, type Label, type Look } from "../../utils/photoEdit";
+import type { Sticker } from "../../types";
+import { apply, cropView, invert, turnOf, withLook, type Clip, type Item, type Label, type Look } from "../../utils/photoEdit";
 import { formatBytes } from "../../utils/formatBytes";
 import { emojiStamp, stickerStamp, type StampPicture } from "../../utils/photoStamps";
 import LoadingIndicator from "../shared/LoadingIndicator";
@@ -26,12 +28,13 @@ import { finishItems, NotFinished, outcomeOf } from "./finishItems";
 import StageVideo from "./StageVideo";
 import TrimBar from "./TrimBar";
 import BusyScreen from "./BusyScreen";
-import { usePhotoItems, type PhotoItem } from "./usePhotoItems";
+import { usePhotoItems } from "./usePhotoItems";
 import "../camera/shot.css";
 import "./photo.css";
 
 type Props = {
-  files: Media[];
+  /** Of the session in photoSessionStore: it stays when this screen goes. */
+  sessionKey: string;
   /** How many files the message takes, and how large each may be. */
   maxFiles: number;
   maxBytes: number;
@@ -43,8 +46,7 @@ type Props = {
   onCamera: (held: number, add: (media: Media[]) => void, openInput: () => void) => void;
   /** Which of the files the message still takes. */
   onAdmit: (media: Media[], held: number) => Media[];
-  onClose: () => void;
-  /** Takes the finished files; the editor is gone after it. */
+  /** Takes the finished files, also when the user is in another conversation by then. */
   onSend: (files: File[]) => void;
 };
 
@@ -57,12 +59,12 @@ const FIRST_TEXT: Written = { text: "", color: "#ffffff", backdrop: "none", alig
 const TEXT_WIDTH = 0.82;
 const STAMP_WIDTH = 0.36;
 
-export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasStickers, recipient, onCamera, onAdmit, onClose, onSend }: Props) {
+export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, hasStickers, recipient, onCamera, onAdmit, onSend }: Props) {
   const { t } = useTranslation("chat");
   const confirm = useConfirm();
   const addToast = useToastStore((s) => s.addToast);
-  const photos = usePhotoItems(files);
-  const { items, current, source } = photos;
+  const photos = usePhotoItems(sessionKey);
+  const { items, current, source, part } = photos;
   const [tool, setTool] = useState<PhotoTool | null>(null);
   const [brush, setBrush] = useState(FIRST_BRUSH);
   /** The text in the field: a new one, or one from the photo. */
@@ -71,16 +73,12 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
   const [style, setStyle] = useState(FIRST_TEXT);
   const [stickerPlace, setStickerPlace] = useState<string | null>(null);
   const [isHandsOn, setIsHandsOn] = useState(false);
-  /** From 0 to 1 while the files are made. */
-  const [part, setPart] = useState<number | null>(null);
   const isSending = part !== null;
-  const isStopped = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const playhead = useRef<HTMLSpanElement>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const room = useBoxSize(box);
-  const nextItemId = useRef(1);
   const screen = useRef<HTMLElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   useEffect(() => screen.current?.focus({ preventScroll: true }), []);
@@ -97,13 +95,13 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
   const isTooLong = !!outcome && "plan" in outcome && !outcome.plan;
 
   function stop() {
-    isStopped.current = true;
+    usePhotoSessionStore.getState().change(sessionKey, () => ({ isStopped: true }));
     void VideoEdit.cancel().catch(() => {});
   }
 
   async function leave() {
     if (isSending) return stop();
-    if (await confirm({ message: t("photoLeave"), confirmLabel: t("photoLeaveYes"), danger: true })) onClose();
+    if (await confirm({ message: t("photoLeave"), confirmLabel: t("photoLeaveYes"), danger: true })) usePhotoSessionStore.getState().close(sessionKey);
   }
   const step = () => (tool ? setTool(null) : void leave());
   useBackHandler(step);
@@ -111,7 +109,7 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
   function setClip(next: Clip) {
     if (!film) return;
     const isWhole = !next.isMuted && next.startMs <= 0 && next.endMs >= film.facts.durationMs;
-    photos.edit(current.id, (now) => ({ ...now, clip: isWhole ? undefined : next }));
+    photos.edit(current.id, (now) => ({ ...now, clip: isWhole ? null : next }));
   }
 
   function showTime(ms: number) {
@@ -136,8 +134,8 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
   function put(photo: PhotoItem, make: (look: Look) => Unplaced) {
     const { id: photoId, size: whole } = photo;
     if (!whole) return;
-    const id = nextItemId.current++;
     photos.edit(photoId, (now) => {
+      const id = Math.max(0, ...now.items.map((item) => item.id)) + 1;
       const { look } = now;
       const { x, y } = apply(invert(cropView(look, whole, 1)), { x: look.crop.width / 2, y: look.crop.height / 2 });
       return { ...now, items: [...now.items, { ...make(look), id, x, y, scale: 1, turn: -turnOf(look) }] };
@@ -149,6 +147,16 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
       const by = (Math.min(seen.width, seen.height) * STAMP_WIDTH) / Math.max(width, height);
       return { kind: "stamp", picture, moving, width: width * by, height: height * by };
     });
+  }
+
+  function pictureOf(sticker: Sticker): Promise<StampPicture> {
+    const { stickers } = usePhotoSessionStore.getState().sessions[sessionKey];
+    const known = stickers.get(sticker.id);
+    if (known) return known;
+    const picture = stickerStamp(sticker);
+    stickers.set(sticker.id, picture);
+    picture.catch(() => stickers.delete(sticker.id));
+    return picture;
   }
 
   function openText(label: Label | null) {
@@ -185,13 +193,19 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
     if (isSending) return;
     setIsPlaying(false);
     if (isTooLong) return addToast("error", t("videoTooLong"));
-    isStopped.current = false;
-    setPart(0);
+    // This screen may be gone before they are done.
+    const { change } = usePhotoSessionStore.getState();
+    const session = () => usePhotoSessionStore.getState().sessions[sessionKey];
+    const frames = session()?.frames;
+    if (!frames) return;
+    change(sessionKey, () => ({ part: 0, isStopped: false }));
     try {
-      const finished = await photos.keepFor(() => finishItems(items, maxBytes, setPart, () => isStopped.current));
+      const finished = await finishItems(items, {
+        maxBytes, frames, onPart: (next) => change(sessionKey, () => ({ part: next })), isStopped: () => session()?.isStopped ?? true,
+      });
       onSend(finished);
     } catch (err) {
-      setPart(null);
+      change(sessionKey, () => ({ part: null }));
       const says = err instanceof NotFinished ? err.says : "photoFailed";
       if (says) addToast("error", t(says));
     }
@@ -218,14 +232,14 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
       }}>
       {tool === "crop" && canEdit ? (
         <CropTool source={source} size={size} edit={edit} onCancel={() => setTool(null)}
-          onDone={(next) => { photos.edit(current.id, () => next); setTool(null); }} />
+          onDone={(look) => { photos.edit(current.id, (now) => withLook(now, look, size)); setTool(null); }} />
       ) : canEdit ? (
         <PhotoStage key={current.id} ref={setBox} scale={scale} source={source} size={size} edit={edit} brush={tool === "draw" ? brush : null}
           video={film ? (view) => (
             <StageVideo ref={video} video={film.media} poster={film.facts.poster} size={size} edit={edit} view={view} scale={scale} clip={clip}
               isPlaying={isPlaying && !isSending} onPlaying={setIsPlaying} onTime={showTime} />
           ) : undefined} onTap={film ? () => setIsPlaying(!isPlaying) : undefined}
-          hiddenId={writing?.label?.id ?? null} onCommit={(next) => photos.edit(current.id, () => next)} onEditText={openText} onHandsOn={setIsHandsOn} />
+          hiddenId={writing?.label?.id ?? null} onCommit={(by) => photos.edit(current.id, by)} onEditText={openText} onHandsOn={setIsHandsOn} />
       ) : (
         <div className="photo-stage">
           {current?.isVideo && current.media instanceof File ? <FileVideo key={current.id} file={current.media} />
@@ -261,7 +275,7 @@ export default function PhotoEditor({ files, maxFiles, maxBytes, caption, hasSti
           onEmoji={(emoji) => { setTool(null); stamp(current, emojiStamp(emoji)); }}
           onSticker={hasStickers ? (sticker) => {
             setTool(null);
-            stickerStamp(sticker).then((picture) => stamp(current, picture)).catch((err) => {
+            pictureOf(sticker).then((picture) => stamp(current, picture)).catch((err) => {
               console.error("[photoEditor] a sticker could not be read:", err);
               addToast("error", t("photoStickerFailed"));
             });

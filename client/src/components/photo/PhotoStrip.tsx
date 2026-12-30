@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import FileVideo from "./FileVideo";
-import type { PhotoItem } from "./usePhotoItems";
+import type { PhotoItem } from "../../stores/photoSessionStore";
 
 type Props = {
   items: PhotoItem[];
