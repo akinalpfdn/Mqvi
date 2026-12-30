@@ -1,6 +1,6 @@
 .panel-host { flex: 1; position: relative; }
 .panel-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.panel-surface .panel-tab { user-select: none; touch-action: none; }
+.panel-surface .panel-tab { -webkit-user-select: none; user-select: none; touch-action: none; }
 .panel-surface .panel-tab img { -webkit-user-drag: none; }
 /* A single hit surface avoids changing inherited cursor and pointer styles
    throughout both rosters and every message on lift and release. */
@@ -10,6 +10,7 @@ body.panel-dragging::after {
   inset: 0;
   z-index: 1001;
   cursor: grabbing;
+  -webkit-user-select: none;
   user-select: none;
 }
 .panel-dragging .panel-drag-source { opacity: .55; }

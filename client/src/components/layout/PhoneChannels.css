@@ -77,7 +77,7 @@
 .phone-members .members-list { min-height: 0; }
 .phone-members .member-label-toggle { min-height: var(--mobile-touch-target); text-align: start; overflow-wrap: anywhere; }
 .phone-members .member-label-toggle:disabled .member-label-chevron { visibility: hidden; }
-.phone-members .member { min-height: 56px; padding: 6px; gap: 12px; -webkit-touch-callout: none; user-select: none; }
+.phone-members .member { min-height: 56px; padding: 6px; gap: 12px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .phone-members .member-name { font-size: 16px; }
 .phone-members .member-av-wrap { width: 40px; height: 40px; }
 .phone-members .member-activity { font-size: 13px; }

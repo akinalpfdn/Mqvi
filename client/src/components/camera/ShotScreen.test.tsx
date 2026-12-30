@@ -41,6 +41,7 @@ import { useToastStore } from "../../stores/toastStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { handleBack } from "../../utils/backStack";
+import shotStyles from "./shot.css?raw";
 import ShotScreenHost from "./ShotScreen";
 
 const { plugin } = native;
@@ -260,6 +261,11 @@ describe("the gallery row", () => {
 });
 
 describe("shooting", () => {
+  it("should not select text under a finger that holds the button: iOS knows only the prefixed name", () => {
+    const screenRule = /\.shot-screen \{\s*position[^}]*\}/.exec(shotStyles)?.[0];
+    expect(screenRule).toMatch(/-webkit-user-select: none/);
+  });
+
   it("should take a photo with a tap, bring it into the page and clear its file off the phone", async () => {
     await open();
     await tap();
