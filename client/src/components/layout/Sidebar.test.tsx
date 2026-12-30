@@ -215,7 +215,7 @@ it("targets Add and Pending in the same tab, counting only incoming notification
   const list = within(panel());
   fireEvent.click(list.getByText("Add Friend"));
   render(<FriendsView />);
-  expect(screen.getByPlaceholderText("Enter a username")).toBeInTheDocument();
+  expect(screen.getByPlaceholderText("Name or username")).toBeInTheDocument();
   expect(list.getByRole("button", { name: "Pending Requests 2" })).toBeInTheDocument();
   fireEvent.click(list.getByText("Pending Requests"));
   expect(screen.getByRole("tab", { name: /Pending/ })).toHaveAttribute("aria-selected", "true");

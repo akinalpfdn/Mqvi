@@ -8,10 +8,12 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string, opts?: { username?: string }) => (opts?.username ? `${key}:${opts.username}` : key) }),
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
-vi.mock("../../stores/friendStore", () => ({
-  useFriendStore: (select: (s: { sendRequest: typeof sendRequest }) => unknown) => select({ sendRequest }),
+vi.mock("../../api/friends", () => ({
+  searchPeople: () => Promise.resolve({ success: false, httpStatus: 405 }),
+  listSuggestions: () => Promise.resolve({ success: false, httpStatus: 405 }),
 }));
 
+import { useFriendStore } from "../../stores/friendStore";
 import FriendRequestForm from "./FriendRequestForm";
 
 async function send(username: string) {
@@ -22,7 +24,10 @@ async function send(username: string) {
   });
 }
 
-beforeEach(() => sendRequest.mockReset());
+beforeEach(() => {
+  sendRequest.mockReset();
+  useFriendStore.setState({ ...useFriendStore.getInitialState(), sendRequest });
+});
 
 describe("sending a friend request", () => {
   it.each([

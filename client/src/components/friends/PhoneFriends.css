@@ -32,3 +32,24 @@
 .phone-add-friend .frf-title { display: none; }
 .phone-add-friend .frf-form { flex-direction: column; }
 .phone-add-friend .frf-form > * { min-height: var(--mobile-touch-target); border-radius: var(--panel-radius); }
+/* Somebody found or suggested takes the look of the phone's other people rows. */
+:is(.phone-friends, .phone-add-friend) .fi-item {
+  min-height: 64px;
+  padding: 6px 4px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--b1);
+  border-radius: 0;
+}
+:is(.phone-friends, .phone-add-friend) .fi-item:active, .phone-add-friend .frf-found.active { background: var(--bg-h); }
+:is(.phone-friends, .phone-add-friend) .fi-name { font-size: 16px; }
+:is(.phone-friends, .phone-add-friend) .fi-actions { gap: 0; align-items: center; }
+:is(.phone-friends, .phone-add-friend) .frf-add { position: relative; height: 36px; padding: 0 16px; }
+/* Drawn at 36px, pressed at the full touch height. */
+:is(.phone-friends, .phone-add-friend) .frf-add::after { content: ""; position: absolute; inset: -4px 0; }
+:is(.phone-friends, .phone-add-friend) .fi-btn { width: var(--mobile-touch-target); height: var(--mobile-touch-target); background: none; }
+/* The sheet keeps its height while the list below the field grows and shrinks, so the field does not move. */
+.phone-add-friend {
+  --sheet-handle: 16px;
+  min-height: calc(min(85dvh, 100dvh - var(--keyboard-bottom) - var(--mobile-touch-target)) - var(--sheet-handle) - var(--safe-bottom-unless-keyboard));
+}

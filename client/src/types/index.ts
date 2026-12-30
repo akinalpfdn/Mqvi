@@ -21,6 +21,8 @@ export type User = {
   dm_privacy: "everyone" | "message_request" | "friends_only";
   /** Own account only: whether reads in 1:1 DMs are shared, both ways. */
   read_receipts?: boolean;
+  /** Own account only: whether strangers find this user by name and in suggestions. Missing from an older server. */
+  can_be_suggested?: boolean;
   is_platform_admin: boolean;
   has_seen_download_prompt: boolean;
   has_seen_welcome: boolean;
@@ -588,6 +590,30 @@ export type FriendshipWithUser = {
 export type FriendRequestsResponse = {
   incoming: FriendshipWithUser[];
   outgoing: FriendshipWithUser[];
+};
+
+export type FriendRelation = "none" | "friend" | "incoming" | "outgoing";
+
+/** Somebody a few typed letters found. */
+export type FoundPerson = {
+  user_id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  relation: FriendRelation;
+  /** The open request between the two. */
+  request_id?: string;
+};
+
+/** Somebody the user may know, and why. */
+export type FriendSuggestion = {
+  user_id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  mutual_friends: number;
+  same_group: boolean;
+  same_server: boolean;
 };
 
 // ──────────────────────────────────

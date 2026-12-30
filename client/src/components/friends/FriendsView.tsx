@@ -10,6 +10,7 @@ import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import FriendItem from "./FriendItem";
 import FriendRequestForm from "./FriendRequestForm";
+import FriendSuggestions from "./FriendSuggestions";
 import type { FriendshipWithUser } from "../../types";
 
 function FriendsView({ preview = false }: { preview?: boolean }) {
@@ -23,6 +24,7 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
   const incoming = useFriendStore((s) => s.incoming);
   const outgoing = useFriendStore((s) => s.outgoing);
   const isLoading = useFriendStore((s) => activeTab === "pending" ? s.loadingRequests : s.isLoading);
+  const friendless = useFriendStore((s) => s.friendsLoaded && s.friends.length === 0);
   const failed = useFriendStore((s) => activeTab === "pending" ? s.requestsFailed : s.friendsFailed);
   const fetchFriends = useFriendStore((s) => s.fetchFriends);
   const fetchRequests = useFriendStore((s) => s.fetchRequests);
@@ -264,6 +266,7 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
             )}
           </div>
         )}
+        {showSearch && friendless && !query && !preview && <FriendSuggestions />}
       </div>
     </div>
   );

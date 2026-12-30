@@ -14,6 +14,7 @@ type UpdateProfileRequest = {
   language?: string;
   dm_privacy?: string;
   read_receipts?: boolean;
+  can_be_suggested?: boolean;
 };
 
 export async function updateProfile(data: UpdateProfileRequest) {

@@ -8,6 +8,7 @@ import * as profileApi from "../../api/profile";
 import { changeLanguage, resolveLanguage } from "../../i18n";
 import AvatarUpload from "./AvatarUpload";
 import LanguageSelector from "./LanguageSelector";
+import SettingsSwitch from "./SettingsSwitch";
 import StorageUsageBar from "./StorageUsage";
 import UnsavedChangesBar from "./UnsavedChangesBar";
 
@@ -29,6 +30,7 @@ function ProfileSettings() {
   const [pendingLanguage, setPendingLanguage] = useState(storedLanguage);
   const [pendingDMPrivacy, setPendingDMPrivacy] = useState(user?.dm_privacy ?? "message_request");
   const [pendingReceipts, setPendingReceipts] = useState(user?.read_receipts ?? true);
+  const [pendingSuggested, setPendingSuggested] = useState(user?.can_be_suggested ?? true);
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -42,13 +44,14 @@ function ProfileSettings() {
     setPendingLanguage(storedLanguage);
     setPendingDMPrivacy(user?.dm_privacy ?? "message_request");
     setPendingReceipts(user?.read_receipts ?? true);
+    setPendingSuggested(user?.can_be_suggested ?? true);
     setPendingAvatarFile(null);
     if (prevPreviewUrlRef.current) {
       URL.revokeObjectURL(prevPreviewUrlRef.current);
       prevPreviewUrlRef.current = null;
     }
     setAvatarPreviewUrl(null);
-  }, [user?.id, user?.username, user?.display_name, user?.custom_status, storedLanguage, user?.dm_privacy, user?.read_receipts]);
+  }, [user?.id, user?.username, user?.display_name, user?.custom_status, storedLanguage, user?.dm_privacy, user?.read_receipts, user?.can_be_suggested]);
 
   useEffect(() => {
     return () => {
@@ -65,7 +68,8 @@ function ProfileSettings() {
     pendingAvatarFile !== null ||
     pendingLanguage !== storedLanguage ||
     pendingDMPrivacy !== (user?.dm_privacy ?? "message_request") ||
-    pendingReceipts !== (user?.read_receipts ?? true);
+    pendingReceipts !== (user?.read_receipts ?? true) ||
+    pendingSuggested !== (user?.can_be_suggested ?? true);
 
   async function handleAvatarSelect(file: File) {
     if (prevPreviewUrlRef.current) {
@@ -109,7 +113,8 @@ function ProfileSettings() {
         customStatus !== (user?.custom_status ?? "") ||
         pendingLanguage !== storedLanguage ||
         pendingDMPrivacy !== (user?.dm_privacy ?? "message_request") ||
-        pendingReceipts !== (user?.read_receipts ?? true);
+        pendingReceipts !== (user?.read_receipts ?? true) ||
+        pendingSuggested !== (user?.can_be_suggested ?? true);
 
       if (profileChanged) {
         const res = await profileApi.updateProfile({
@@ -119,6 +124,7 @@ function ProfileSettings() {
           language: pendingLanguage,
           dm_privacy: pendingDMPrivacy,
           ...(pendingReceipts !== (user?.read_receipts ?? true) ? { read_receipts: pendingReceipts } : {}),
+          ...(pendingSuggested !== (user?.can_be_suggested ?? true) ? { can_be_suggested: pendingSuggested } : {}),
         });
 
         if (useAuthStore.getState().user?.id !== user?.id) return;
@@ -133,6 +139,7 @@ function ProfileSettings() {
             language: pendingLanguage,
             dm_privacy: pendingDMPrivacy,
             read_receipts: pendingReceipts,
+            ...(user?.can_be_suggested !== undefined ? { can_be_suggested: pendingSuggested } : {}),
           });
         } else {
           addToast("error", res.error ?? t("profileSaveError"));
@@ -238,22 +245,11 @@ function ProfileSettings() {
         <span className="settings-field-hint">{t("dmPrivacyHint")}</span>
       </div>
 
-      {/* Read receipts */}
-      <div className="settings-field">
-        <label className="settings-toggle-row settings-field-toggle" title={t("readReceiptsHint")}>
-          <span className="settings-label">{t("readReceipts")}</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={pendingReceipts}
-            aria-description={t("readReceiptsHint")}
-            className={`ub-switch${pendingReceipts ? " active" : ""}`}
-            onClick={() => setPendingReceipts(!pendingReceipts)}
-          >
-            <span className="ub-switch-thumb" />
-          </button>
-        </label>
-      </div>
+      <SettingsSwitch label={t("readReceipts")} hint={t("readReceiptsHint")} on={pendingReceipts} onChange={setPendingReceipts} />
+      {/* A server that does not know the setting would drop it silently. */}
+      {user.can_be_suggested !== undefined && (
+        <SettingsSwitch label={t("canBeSuggested")} hint={t("canBeSuggestedHint")} on={pendingSuggested} onChange={setPendingSuggested} />
+      )}
 
       {/* Separator */}
       <div className="settings-separator" />

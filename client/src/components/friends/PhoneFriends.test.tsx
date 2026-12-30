@@ -21,6 +21,7 @@ const sent = { ...request, id: "f2", user_id: "v", username: "ali", display_name
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, "listSuggestions").mockResolvedValue({ success: true, data: [] });
   useAuthStore.setState({ user: { ...friendToUser(friend), id: "me" } });
   useFriendStore.setState(useFriendStore.getInitialState());
   useBlockStore.setState(useBlockStore.getInitialState());
@@ -113,9 +114,9 @@ it("declines incoming requests and clears the badge on a block even during refre
 it("opens the existing request form in a dismissible sheet", () => {
   render(<AddFriendButton />);
   fireEvent.click(screen.getByRole("button", { name: "Add Friend" }));
-  expect(screen.getByRole("textbox").closest(".mobile-bottom-sheet.open")).toBeTruthy();
+  expect(screen.getByRole("combobox").closest(".mobile-bottom-sheet.open")).toBeTruthy();
   act(() => { handleBack(); });
-  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
 });
 
 it("combines a cold block list with live changes and preserves unrelated friends", async () => {

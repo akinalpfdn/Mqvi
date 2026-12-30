@@ -100,6 +100,8 @@
   "dmPrivacyHint": "Seninle direkt mesaj başlatabilecek kişileri belirler",
   "readReceipts": "Okundu bilgisi",
   "readReceiptsHint": "Mesaj okununca tikleri mavi olur. Bunu kapatırsan direkt mesajlarda karşındaki senin okuduğunu görmez, sen de onun okuduğunu göremezsin. Grup sohbetlerinde her zaman görünür.",
+  "canBeSuggested": "Başkalarına önerilebilirim",
+  "canBeSuggestedHint": "Ortak arkadaşın, grubun ya da sunucun olan kişiler seni önerilerinde görür, başkaları da adını yazınca seni bulur. Bunu kapatırsan yalnızca kullanıcı adını tam yazan biri sana istek gönderebilir.",
   "profileSaved": "Profil başarıyla güncellendi",
   "profileSaveError": "Profil güncellenirken hata oluştu",
   "avatarUploaded": "Avatar güncellendi",

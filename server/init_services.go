@@ -466,9 +466,10 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		StickerUpload: ratelimit.NewMessageRateLimiter(1000, time.Minute, 15*time.Second),
 		StickerChange: ratelimit.NewMessageRateLimiter(120, time.Minute, 15*time.Second),
 		// Enough for typing without a pause, too few to read out the list of accounts.
-		FriendSearch:      ratelimit.NewMessageRateLimiter(60, time.Minute, 10*time.Second),
+		// The app asks at most every 200 ms while somebody types, so only a script gets here.
+		FriendSearch:      ratelimit.NewMessageRateLimiter(300, time.Minute, 10*time.Second),
 		FriendSuggestions: ratelimit.NewMessageRateLimiter(60, time.Minute, 10*time.Second),
-		FriendRequests:    ratelimit.NewMessageRateLimiter(30, 10*time.Minute, time.Minute),
+		FriendRequests:    ratelimit.NewMessageRateLimiter(100, 5*time.Minute, time.Minute),
 		CallSound:         ratelimit.NewMessageRateLimiter(5, 5*time.Second, 5*time.Second),
 		CallMedia:         ratelimit.NewMessageRateLimiter(30, time.Minute, 30*time.Second),
 		CallMove:          ratelimit.NewMessageRateLimiter(10, time.Minute, 15*time.Second),
