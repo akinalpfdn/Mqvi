@@ -62,13 +62,15 @@ export const useBlockStore = create<BlockState>((set, get) => ({
     const owner = useAuthStore.getState().user?.id;
     const res = await blockApi.blockUser(userId);
     if (owner !== useAuthStore.getState().user?.id) return false;
-    if (res.success) {
+    // 409: blocked already, from another device this one has not heard of yet.
+    if (res.success || res.httpStatus === 409) {
       set(changeBlock(userId, true));
       // Backend already removes friendship
       useFriendStore.getState().handleFriendRemove({ user_id: userId });
       useToastStore.getState().addToast("success", i18n.t("dm:userBlocked"));
       return true;
     }
+    useToastStore.getState().addToast("error", i18n.t("dm:blockFailed"));
     return false;
   },
 
@@ -81,6 +83,7 @@ export const useBlockStore = create<BlockState>((set, get) => ({
       useToastStore.getState().addToast("success", i18n.t("dm:userUnblocked"));
       return true;
     }
+    useToastStore.getState().addToast("error", i18n.t("dm:unblockFailed"));
     return false;
   },
 

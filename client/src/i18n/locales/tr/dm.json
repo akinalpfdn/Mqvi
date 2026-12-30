@@ -108,6 +108,8 @@
   "dmUnmuted": "Sessizden çıkarıldı",
   "userBlocked": "Kullanıcı engellendi",
   "userUnblocked": "Engel kaldırıldı",
+  "blockFailed": "Kullanıcı engellenemedi. Lütfen tekrar dene.",
+  "unblockFailed": "Engel kaldırılamadı. Lütfen tekrar dene.",
   "reportSubmitted": "Şikayet gönderildi",
   "userIdCopied": "Kullanıcı ID kopyalandı",
   "friendRequestSent": "Arkadaşlık isteği gönderildi",

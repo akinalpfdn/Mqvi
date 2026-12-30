@@ -108,6 +108,8 @@
   "dmUnmuted": "Conversation unmuted",
   "userBlocked": "User blocked",
   "userUnblocked": "User unblocked",
+  "blockFailed": "The user could not be blocked. Please try again.",
+  "unblockFailed": "The user could not be unblocked. Please try again.",
   "reportSubmitted": "Report submitted",
   "userIdCopied": "User ID copied",
   "friendRequestSent": "Friend request sent",

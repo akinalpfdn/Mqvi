@@ -9,6 +9,7 @@ import { useSidebarStore } from "../../stores/sidebarStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useDMStore } from "../../stores/dmStore";
 import { useFriendStore } from "../../stores/friendStore";
+import { acceptFriend, askFriend, declineFriend, endFriendship } from "../../utils/friendActions";
 import { useBlockStore } from "../../stores/blockStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
@@ -62,10 +63,6 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
 
   const incoming = useFriendStore((s) => s.incoming);
   const outgoing = useFriendStore((s) => s.outgoing);
-  const sendFriendRequest = useFriendStore((s) => s.sendRequest);
-  const removeFriend = useFriendStore((s) => s.removeFriend);
-  const acceptFriendRequest = useFriendStore((s) => s.acceptRequest);
-  const declineFriendRequest = useFriendStore((s) => s.declineRequest);
   const isBlocked = useBlockStore((s) => s.isBlocked);
   const blockUser = useBlockStore((s) => s.blockUser);
   const unblockUser = useBlockStore((s) => s.unblockUser);
@@ -205,28 +202,27 @@ function DMSection({ tabbed = false, onShowUserCard, standalone = false }: DMSec
     if (isFriend) {
       items.push({
         label: tDM("removeFriend"),
-        onClick: () => removeFriend(user.id),
+        onClick: () => void endFriendship(user.id),
         danger: true,
         separator: true,
       });
     } else if (inReq) {
       items.push({
         label: tDM("acceptRequest"),
-        onClick: () => acceptFriendRequest(inReq.id),
+        onClick: () => void acceptFriend(inReq.id),
         separator: true,
       });
     } else if (outReq) {
       items.push({
         label: tDM("cancelRequest"),
-        onClick: () => declineFriendRequest(outReq.id),
+        onClick: () => void declineFriend(outReq.id),
         separator: true,
       });
     } else {
       items.push({
         label: tDM("addFriend"),
-        onClick: () => {
-          sendFriendRequest(user.username);
-          addToast("success", tDM("friendRequestSent"));
+        onClick: async () => {
+          if (await askFriend(user.username)) addToast("success", tDM("friendRequestSent"));
         },
         separator: true,
       });

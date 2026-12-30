@@ -101,7 +101,7 @@
   "readReceipts": "Okundu bilgisi",
   "readReceiptsHint": "Mesaj okununca tikleri mavi olur. Bunu kapatırsan direkt mesajlarda karşındaki senin okuduğunu görmez, sen de onun okuduğunu göremezsin. Grup sohbetlerinde her zaman görünür.",
   "canBeSuggested": "Başkalarına önerilebilirim",
-  "canBeSuggestedHint": "Ortak arkadaşın, grubun ya da sunucun olan kişiler seni önerilerinde görür, başkaları da adını yazınca seni bulur. Bunu kapatırsan yalnızca kullanıcı adını tam yazan biri sana istek gönderebilir.",
+  "canBeSuggestedHint": "Ortak arkadaşın, grubun ya da sunucun olan kişiler seni önerilerinde görür, başkaları da adını yazınca seni bulur. Bunu kapatırsan yabancılara önerilmezsin ve adını yazarak seni bulamazlar. Tam kullanıcı adını bilen ya da seninle aynı sunucuda olan biri yine de istek gönderebilir.",
   "profileSaved": "Profil başarıyla güncellendi",
   "profileSaveError": "Profil güncellenirken hata oluştu",
   "avatarUploaded": "Avatar güncellendi",

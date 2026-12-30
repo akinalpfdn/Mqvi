@@ -11,6 +11,7 @@ import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import FriendAvatar from "../shared/FriendAvatar";
+import { endFriendship } from "../../utils/friendActions";
 import { friendToUser } from "../../utils/friendUser";
 import { IconFriends } from "../shared/Icons";
 import ContextMenu from "../shared/ContextMenu";
@@ -36,7 +37,6 @@ function FriendsSection({ tabbed = false, preview = false, onShowUserCard }: Fri
   const friendsFailed = useFriendStore((s) => s.friendsFailed);
   const requestsFailed = useFriendStore((s) => s.requestsFailed);
   const blocked = useBlockStore((s) => s.blockedUserIds);
-  const removeFriend = useFriendStore((s) => s.removeFriend);
   const dmChannels = useDMStore((s) => s.channels);
   const dmUnreadCounts = useDMStore((s) => s.dmUnreadCounts);
   const openTab = useUIStore((s) => s.openTab);
@@ -117,7 +117,7 @@ function FriendsSection({ tabbed = false, preview = false, onShowUserCard }: Fri
       },
       {
         label: t("friendRemove"),
-        onClick: () => removeFriend(friend.user_id),
+        onClick: () => void endFriendship(friend.user_id),
         danger: true,
         separator: true,
       },

@@ -465,7 +465,6 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 		// An import brings in hundreds of pictures in one go, one request each.
 		StickerUpload: ratelimit.NewMessageRateLimiter(1000, time.Minute, 15*time.Second),
 		StickerChange: ratelimit.NewMessageRateLimiter(120, time.Minute, 15*time.Second),
-		// Enough for typing without a pause, too few to read out the list of accounts.
 		// The app asks at most every 200 ms while somebody types, so only a script gets here.
 		FriendSearch:      ratelimit.NewMessageRateLimiter(300, time.Minute, 10*time.Second),
 		FriendSuggestions: ratelimit.NewMessageRateLimiter(60, time.Minute, 10*time.Second),

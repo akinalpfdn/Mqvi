@@ -101,7 +101,7 @@
   "readReceipts": "Read receipts",
   "readReceiptsHint": "The ticks on a message turn blue once it is read. If you turn this off, people in your direct messages cannot see what you read, and you cannot see what they read. Group chats always show it.",
   "canBeSuggested": "Can be suggested to others",
-  "canBeSuggestedHint": "People who share a friend, a group or a server with you can see you in their suggestions, and others find you when they type your name. If you turn this off, only somebody who types your exact username can send you a request.",
+  "canBeSuggestedHint": "People who share a friend, a group or a server with you can see you in their suggestions, and others find you when they type your name. If you turn this off, you are not suggested to strangers and they cannot find you by typing your name. People who know your exact username or share a server with you can still send you a request.",
   "profileSaved": "Profile updated successfully",
   "profileSaveError": "Failed to update profile",
   "avatarUploaded": "Avatar updated",

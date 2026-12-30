@@ -159,8 +159,12 @@ describe("the cross", () => {
 });
 
 describe("what somebody is to the user", () => {
-  it("should follow the lists, and the search's word only while they are missing", () => {
+  it("should follow the lists, and the search's word while they are missing or could not be read", () => {
     const found = { user_id: "x", relation: "outgoing" as const };
+    expect(relationTo(store(), found)).toBe("outgoing");
+    useFriendStore.setState({ friendsLoaded: true });
+    expect(relationTo(store(), found)).toBe("outgoing");
+    useFriendStore.setState({ requestsLoaded: true });
     expect(relationTo(store(), found)).toBe("none");
     useFriendStore.setState({ requestsFailed: true });
     expect(relationTo(store(), found)).toBe("outgoing");

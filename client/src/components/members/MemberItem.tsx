@@ -19,6 +19,7 @@ import ServerModerationIcons from "../shared/ServerModerationIcons";
 import { useDMStore } from "../../stores/dmStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useFriendStore } from "../../stores/friendStore";
+import { acceptFriend, askFriend, declineFriend, endFriendship } from "../../utils/friendActions";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useConfirm } from "../../hooks/useConfirm";
 import { hasPermission, Permissions } from "../../utils/permissions";
@@ -158,7 +159,7 @@ function MemberItem({ member, isOnline, phone }: MemberItemProps) {
                 confirmLabel: t("removeFriend"),
                 danger: true,
               });
-              if (ok) await useFriendStore.getState().removeFriend(member.id);
+              if (ok) await endFriendship(member.id);
             },
             danger: true,
           });
@@ -166,21 +167,21 @@ function MemberItem({ member, isOnline, phone }: MemberItemProps) {
           items.push({
             label: t("cancelRequest"),
             onClick: async () => {
-              await useFriendStore.getState().declineRequest(outReq.id);
+              await declineFriend(outReq.id);
             },
           });
         } else if (inReq) {
           items.push({
             label: t("acceptRequest"),
             onClick: async () => {
-              await useFriendStore.getState().acceptRequest(inReq.id);
+              await acceptFriend(inReq.id);
             },
           });
         } else {
           items.push({
             label: t("addFriend"),
             onClick: async () => {
-              await useFriendStore.getState().sendRequest(member.username);
+              await askFriend(member.username);
             },
           });
         }

@@ -8,6 +8,7 @@ import { useDMStore } from "../../stores/dmStore";
 import { useUIStore, type FriendsTab } from "../../stores/uiStore";
 import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { acceptFriend, declineFriend, endFriendship } from "../../utils/friendActions";
 import FriendItem from "./FriendItem";
 import FriendRequestForm from "./FriendRequestForm";
 import FriendSuggestions from "./FriendSuggestions";
@@ -28,9 +29,6 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
   const failed = useFriendStore((s) => activeTab === "pending" ? s.requestsFailed : s.friendsFailed);
   const fetchFriends = useFriendStore((s) => s.fetchFriends);
   const fetchRequests = useFriendStore((s) => s.fetchRequests);
-  const acceptRequest = useFriendStore((s) => s.acceptRequest);
-  const declineRequest = useFriendStore((s) => s.declineRequest);
-  const removeFriend = useFriendStore((s) => s.removeFriend);
 
   const createOrGetChannel = useDMStore((s) => s.createOrGetChannel);
   const selectDM = useDMStore((s) => s.selectDM);
@@ -97,7 +95,7 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
       confirmLabel: t("friendRemove"),
       danger: true,
     });
-    if (ok) removeFriend(friendship.user_id);
+    if (ok) void endFriendship(friendship.user_id);
   }
 
   /** Reset search when switching tabs */
@@ -137,8 +135,8 @@ function FriendsView({ preview = false }: { preview?: boolean }) {
             key={item.id}
             friendship={item}
             type={type}
-            onAccept={type === "incoming" ? () => acceptRequest(item.id) : undefined}
-            onDecline={type === "incoming" || type === "outgoing" ? () => declineRequest(item.id) : undefined}
+            onAccept={type === "incoming" ? () => void acceptFriend(item.id) : undefined}
+            onDecline={type === "incoming" || type === "outgoing" ? () => void declineFriend(item.id) : undefined}
             onRemove={type === "friend" ? () => handleRemoveFriend(item) : undefined}
             onSendMessage={
               type === "friend"

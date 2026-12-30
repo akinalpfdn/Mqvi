@@ -82,15 +82,16 @@ export function friendStatus({ friends }: FriendState, userId: string): UserStat
   return index.get(userId);
 }
 
-type Known = Pick<FriendState, "friends" | "incoming" | "outgoing" | "friendsFailed" | "requestsFailed">;
+type Known = Pick<FriendState, "friends" | "incoming" | "outgoing" | "friendsLoaded" | "requestsLoaded" | "friendsFailed" | "requestsFailed">;
 
-/** What somebody is to the user now. What the search said counts only while the lists are missing. */
+/** What somebody is to the user now. What the search said counts while the lists are missing or could not be read. */
 export function relationTo(state: Known, person: Pick<FoundPerson, "user_id" | "relation">): FriendRelation {
   const same = (f: FriendshipWithUser) => f.user_id === person.user_id;
   if (state.friends.some(same)) return "friend";
   if (state.incoming.some(same)) return "incoming";
   if (state.outgoing.some(same)) return "outgoing";
-  return state.friendsFailed || state.requestsFailed ? person.relation : "none";
+  const known = state.friendsLoaded && state.requestsLoaded && !state.friendsFailed && !state.requestsFailed;
+  return known ? "none" : person.relation;
 }
 
 /** Suggestions without those who are more than strangers by now. */

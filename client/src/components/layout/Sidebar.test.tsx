@@ -11,6 +11,7 @@ import { useMemberStore } from "../../stores/memberStore";
 import { useReadStateStore } from "../../stores/readStateStore";
 import { useServerStore } from "../../stores/serverStore";
 import { useSidebarStore } from "../../stores/sidebarStore";
+import { useToastStore } from "../../stores/toastStore";
 import { useUIStore } from "../../stores/uiStore";
 import FriendsView from "../friends/FriendsView";
 import type { DMChannelWithUser, FriendshipWithUser, Server, User } from "../../types";
@@ -537,4 +538,22 @@ it("keeps the directory current while the members panel is collapsed", () => {
   expect(list.querySelector(".member:not(.offline)")).toHaveTextContent("newcomer");
   act(() => useMemberStore.setState({ onlineUserIds: new Set() }));
   expect(list.querySelector(".member:not(.offline)")).toBeNull();
+});
+
+it("says a friend request from the chat list was sent only when it was", async () => {
+  const toasts = () => useToastStore.getState().toasts.map((t) => t.type);
+  useToastStore.setState({ toasts: [] });
+  const sendRequest = vi.fn(async (): Promise<{ success: boolean }> => ({ success: false }));
+  useFriendStore.setState({ sendRequest });
+  mount();
+  const ask = async () => {
+    fireEvent.contextMenu(within(panel()).getAllByText("alice")[0]);
+    await act(async () => { fireEvent.click(screen.getByText("Add Friend")); });
+  };
+  await ask();
+  expect(toasts()).toEqual(["error"]);
+  useToastStore.setState({ toasts: [] });
+  sendRequest.mockResolvedValue({ success: true });
+  await ask();
+  expect(toasts()).toEqual(["success"]);
 });

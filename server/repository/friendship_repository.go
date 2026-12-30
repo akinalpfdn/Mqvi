@@ -13,9 +13,12 @@ type FriendshipRepository interface {
 
 	GetByID(ctx context.Context, id string) (*models.Friendship, error)
 
-	// GetByPair finds the record between two users (direction-independent). With mutual
-	// blocks two rows exist; callers that only ask "is anything between them" are fine,
-	// callers acting on ONE side's row must use GetDirected.
+	// InTx runs fn with a repository whose reads and writes are one transaction. Whoever changes what is between two
+	// people reads it in there: otherwise the other one's request, answer or block can come in between.
+	InTx(ctx context.Context, fn func(tx FriendshipRepository) error) error
+
+	// GetByPair finds what is between two users, whoever it came from: a block before a friendship before a request.
+	// Callers acting on ONE side's row must use GetDirected.
 	GetByPair(ctx context.Context, userID, friendID string) (*models.Friendship, error)
 	// GetDirected finds the record where userID is the row owner (blocker / requester).
 	GetDirected(ctx context.Context, userID, friendID string) (*models.Friendship, error)
@@ -34,14 +37,12 @@ type FriendshipRepository interface {
 	ListOutgoing(ctx context.Context, userID string) ([]models.FriendshipWithUser, error)
 
 	UpdateStatus(ctx context.Context, id string, status models.FriendshipStatus) error
-	// Delete removes the record if it still has the status it was read with, else ErrNotFound: a request accepted
-	// meanwhile must not go as a request.
-	Delete(ctx context.Context, friendship *models.Friendship) error
-	// DeleteAndDismiss is Delete, and neither of the two is suggested to the other again.
-	DeleteAndDismiss(ctx context.Context, friendship *models.Friendship) error
-	// EndFriendship removes an accepted friendship, whichever side asked for it, and neither is suggested to the other
-	// again. ErrNotFound when they are not friends (any more).
-	EndFriendship(ctx context.Context, userID, friendID string) error
+	Delete(ctx context.Context, id string) error
+	// DeleteOpen removes the requests and the friendship between two users, in both directions, and says whether there
+	// was one. Blocks stay.
+	DeleteOpen(ctx context.Context, userA, userB string) (bool, error)
+	// Dismiss keeps two users out of each other's suggestions from now on.
+	Dismiss(ctx context.Context, userA, userB string) error
 
 	// ListBlocked returns users blocked by this user (user_id = me, status = blocked).
 	ListBlocked(ctx context.Context, userID string) ([]models.FriendshipWithUser, error)

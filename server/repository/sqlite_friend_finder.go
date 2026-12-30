@@ -67,6 +67,8 @@ func peopleQuery(typed string) string {
 
 func (r *sqliteFriendFinderRepo) Search(ctx context.Context, userID, typed string, limit int) ([]models.FoundPerson, error) {
 	people := []models.FoundPerson{}
+	// The app shows usernames with an @, so people type it too.
+	typed = strings.TrimPrefix(strings.TrimSpace(typed), "@")
 	match := peopleQuery(typed)
 	if match == "" {
 		return people, nil
@@ -93,7 +95,7 @@ func (r *sqliteFriendFinderRepo) Search(ctx context.Context, userID, typed strin
 			 OR EXISTS (SELECT 1 FROM group_dm_members a JOIN group_dm_members b ON b.group_id = a.group_id AND b.user_id = u.id
 				WHERE a.user_id = ?1)) DESC,
 			length(u.username), u.username COLLATE NOCASE
-		LIMIT ?4`, userID, match, strings.TrimSpace(dotlessI.Replace(typed)), limit)
+		LIMIT ?4`, userID, match, dotlessI.Replace(typed), limit)
 	if err != nil {
 		return nil, fmt.Errorf("search people: %w", err)
 	}

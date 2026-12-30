@@ -1,15 +1,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFriendStore } from "../stores/friendStore";
-
-/** Server refusal codes and how to word them; anything else gets a gentle "try again". */
-const REFUSALS: Record<string, string> = {
-  friend_user_not_found: "friendErrorNotFound",
-  friend_self: "friendErrorSelf",
-  friend_already_friends: "friendErrorAlreadyFriends",
-  friend_request_pending: "friendErrorPending",
-  friend_invalid_username: "friendErrorInvalid",
-};
+import { refusalKey } from "../utils/friendActions";
 
 type Outcome = { success: boolean; code?: string };
 export type FriendNotice = { tone: "success" | "info"; message: string };
@@ -31,8 +23,7 @@ export function useFriendRequest() {
     flights.current.delete(username);
     setBusy(new Set(flights.current));
     if (!res.success) {
-      // Never the server's raw text: a refusal is worded kindly, anything unknown as a retry.
-      setNotice({ tone: "info", message: t((res.code && REFUSALS[res.code]) || "friendErrorGeneric", { username }) });
+      setNotice({ tone: "info", message: t(refusalKey(res.code), { username }) });
     }
     return res;
   }

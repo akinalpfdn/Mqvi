@@ -80,36 +80,6 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 
 	// Each direction owns its own row: blocking back never deletes the other side's block,
 	// so "their messages stay hidden" holds for both parties no matter who blocked last.
-	mine, err := s.friendRepo.GetDirected(ctx, blockerID, targetID)
-	if err != nil && !errors.Is(err, pkg.ErrNotFound) {
-		return err
-	}
-	if mine != nil && mine.Status == models.FriendshipStatusBlocked {
-		return fmt.Errorf("%w: user already blocked", pkg.ErrAlreadyExists)
-	}
-	theirs, err := s.friendRepo.GetDirected(ctx, targetID, blockerID)
-	if err != nil && !errors.Is(err, pkg.ErrNotFound) {
-		return err
-	}
-
-	// A pending/accepted friendship lives in exactly one direction; end it and tell the other
-	// side. Their block row (if that is what "theirs" is) is left untouched.
-	for _, f := range []*models.Friendship{mine, theirs} {
-		if f == nil || f.Status == models.FriendshipStatusBlocked {
-			continue
-		}
-		if err := s.friendRepo.DeleteAndDismiss(ctx, f); err != nil {
-			return err
-		}
-		syncGroupDMs(s.hub, []string{blockerID, targetID})
-		s.hub.BroadcastToUser(targetID, ws.Event{
-			Op: ws.OpFriendRemove,
-			Data: map[string]string{
-				"user_id": blockerID,
-			},
-		})
-	}
-
 	now := time.Now().UTC()
 	blocked := &models.Friendship{
 		ID:        uuid.New().String(),
@@ -119,9 +89,36 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	var ended bool
+	if err := s.friendRepo.InTx(ctx, func(tx repository.FriendshipRepository) error {
+		mine, err := tx.GetDirected(ctx, blockerID, targetID)
+		if err != nil && !errors.Is(err, pkg.ErrNotFound) {
+			return err
+		}
+		if mine != nil && mine.Status == models.FriendshipStatusBlocked {
+			return fmt.Errorf("%w: user already blocked", pkg.ErrAlreadyExists)
+		}
+		if ended, err = tx.DeleteOpen(ctx, blockerID, targetID); err != nil {
+			return err
+		}
+		if ended {
+			if err := tx.Dismiss(ctx, blockerID, targetID); err != nil {
+				return err
+			}
+		}
+		return tx.Create(ctx, blocked)
+	}); err != nil {
+		return err
+	}
 
-	if err := s.friendRepo.Create(ctx, blocked); err != nil {
-		return fmt.Errorf("failed to create block record: %w", err)
+	if ended {
+		syncGroupDMs(s.hub, []string{blockerID, targetID})
+		s.hub.BroadcastToUser(targetID, ws.Event{
+			Op: ws.OpFriendRemove,
+			Data: map[string]string{
+				"user_id": blockerID,
+			},
+		})
 	}
 
 	// Blocking deletes the friendship row but not the DM channel, so the DM half of the entitlement
@@ -149,18 +146,16 @@ func (s *blockService) BlockUser(ctx context.Context, blockerID, targetID string
 
 // UnblockUser removes the caller's own block row. The other side's block, if any, survives.
 func (s *blockService) UnblockUser(ctx context.Context, blockerID, targetID string) error {
-	mine, err := s.friendRepo.GetDirected(ctx, blockerID, targetID)
-	if err != nil {
-		if errors.Is(err, pkg.ErrNotFound) {
+	if err := s.friendRepo.InTx(ctx, func(tx repository.FriendshipRepository) error {
+		mine, err := tx.GetDirected(ctx, blockerID, targetID)
+		if err != nil && !errors.Is(err, pkg.ErrNotFound) {
+			return err
+		}
+		if mine == nil || mine.Status != models.FriendshipStatusBlocked {
 			return fmt.Errorf("%w: user is not blocked", pkg.ErrBadRequest)
 		}
-		return err
-	}
-	if mine.Status != models.FriendshipStatusBlocked {
-		return fmt.Errorf("%w: user is not blocked", pkg.ErrBadRequest)
-	}
-
-	if err := s.friendRepo.Delete(ctx, mine); err != nil {
+		return tx.Delete(ctx, mine.ID)
+	}); err != nil {
 		return err
 	}
 

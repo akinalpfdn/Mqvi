@@ -98,6 +98,7 @@
   "friendPickFromList": "Nobody has exactly that username. Pick the person from the list below.",
   "friendSearchEmpty": "Nobody was found. If you know the exact username, you can still send a request.",
   "friendSearchFailed": "Search isn't working right now. You can still send a request to an exact username.",
+  "friendActionFailed": "That didn't work just now. Please try again in a moment.",
   "friendAdd": "Add",
   "friendState": "Friends",
   "friendStateRequested": "Request sent",

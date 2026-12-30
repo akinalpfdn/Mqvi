@@ -23,6 +23,10 @@ func NewSQLiteFriendshipRepo(db database.TxQuerier) FriendshipRepository {
 	return &sqliteFriendshipRepo{db: db}
 }
 
+func (r *sqliteFriendshipRepo) InTx(ctx context.Context, fn func(tx FriendshipRepository) error) error {
+	return database.InTx(ctx, r.db, func(tx *sql.Tx) error { return fn(NewSQLiteFriendshipRepo(tx)) })
+}
+
 func (r *sqliteFriendshipRepo) Create(ctx context.Context, f *models.Friendship) error {
 	query := `INSERT INTO friendships (id, user_id, friend_id, status, created_at, updated_at)
 	          VALUES (?, ?, ?, ?, ?, ?)`
@@ -68,11 +72,11 @@ func (r *sqliteFriendshipRepo) GetDirected(ctx context.Context, userID, friendID
 	return &f, nil
 }
 
-// GetByPair returns the friendship between two users (direction-agnostic).
 func (r *sqliteFriendshipRepo) GetByPair(ctx context.Context, userID, friendID string) (*models.Friendship, error) {
 	query := `SELECT id, user_id, friend_id, status, created_at, updated_at
 	          FROM friendships
-	          WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`
+	          WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)
+	          ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'accepted' THEN 1 ELSE 2 END LIMIT 1`
 
 	var f models.Friendship
 	err := r.db.QueryRowContext(ctx, query, userID, friendID, friendID, userID).Scan(
@@ -239,53 +243,37 @@ func (r *sqliteFriendshipRepo) UpdateStatus(ctx context.Context, id string, stat
 	return nil
 }
 
-func (r *sqliteFriendshipRepo) Delete(ctx context.Context, friendship *models.Friendship) error {
-	return deleteFriendships(ctx, r.db, `id = ? AND status = ?`, friendship.ID, friendship.Status)
-}
-
-func (r *sqliteFriendshipRepo) DeleteAndDismiss(ctx context.Context, friendship *models.Friendship) error {
-	return r.dismissWith(ctx, friendship.UserID, friendship.FriendID, `id = ? AND status = ?`, friendship.ID, friendship.Status)
-}
-
-// EndFriendship takes both directions: requests that crossed leave two rows.
-func (r *sqliteFriendshipRepo) EndFriendship(ctx context.Context, userID, friendID string) error {
-	return r.dismissWith(ctx, userID, friendID,
-		`status = 'accepted' AND ((user_id = ?1 AND friend_id = ?2) OR (user_id = ?2 AND friend_id = ?1))`, userID, friendID)
-}
-
-// dismissWith deletes the rows and keeps the two out of each other's suggestions, both or neither.
-func (r *sqliteFriendshipRepo) dismissWith(ctx context.Context, userID, otherID, where string, args ...any) error {
-	db, ok := r.db.(*sql.DB)
-	if !ok {
-		return fmt.Errorf("deleting a friendship with a dismissal requires *sql.DB to start transaction")
+func (r *sqliteFriendshipRepo) Delete(ctx context.Context, id string) error {
+	gone, err := r.delete(ctx, `id = ?`, id)
+	if err == nil && !gone {
+		return fmt.Errorf("%w: friendship %s", pkg.ErrNotFound, id)
 	}
-	return database.WithTx(ctx, db, func(tx *sql.Tx) error {
-		if err := deleteFriendships(ctx, tx, where, args...); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO friend_suggestion_dismissals (user_id, dismissed_id) VALUES (?1, ?2), (?2, ?1)
-			ON CONFLICT DO NOTHING`, userID, otherID); err != nil {
-			return fmt.Errorf("friendship dismiss: %w", err)
-		}
-		return nil
-	})
+	return err
 }
 
-func deleteFriendships(ctx context.Context, db database.TxQuerier, where string, args ...any) error {
-	result, err := db.ExecContext(ctx, `DELETE FROM friendships WHERE `+where, args...)
+func (r *sqliteFriendshipRepo) DeleteOpen(ctx context.Context, userA, userB string) (bool, error) {
+	return r.delete(ctx,
+		`status <> 'blocked' AND ((user_id = ?1 AND friend_id = ?2) OR (user_id = ?2 AND friend_id = ?1))`, userA, userB)
+}
+
+func (r *sqliteFriendshipRepo) delete(ctx context.Context, where string, args ...any) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM friendships WHERE `+where, args...)
 	if err != nil {
-		return fmt.Errorf("friendship delete: %w", err)
+		return false, fmt.Errorf("friendship delete: %w", err)
 	}
-
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("friendship delete rows affected: %w", err)
+		return false, fmt.Errorf("friendship delete rows affected: %w", err)
 	}
-	if rows == 0 {
-		return fmt.Errorf("%w: friendship", pkg.ErrNotFound)
-	}
+	return rows > 0, nil
+}
 
+func (r *sqliteFriendshipRepo) Dismiss(ctx context.Context, userA, userB string) error {
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO friend_suggestion_dismissals (user_id, dismissed_id) VALUES (?1, ?2), (?2, ?1)
+		ON CONFLICT DO NOTHING`, userA, userB); err != nil {
+		return fmt.Errorf("friendship dismiss: %w", err)
+	}
 	return nil
 }
 

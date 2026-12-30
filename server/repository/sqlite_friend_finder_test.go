@@ -255,9 +255,11 @@ func TestFriendFinderSearch_ShouldPutTheExactUsernameFirstThenPeopleNearby(t *te
 	f.server("s", "me", "cansu_long_name")
 	f.group("g", "me", "canan_group")
 
-	got := f.search("CAN")
-	if len(got) != 8 || got[0].Username != "can" || got[1].Username != "canan_group" || got[2].Username != "cansu_long_name" {
-		t.Fatalf("got %d: %+v", len(got), got)
+	for _, typed := range []string{"CAN", "@can", " @CAN "} {
+		got := f.search(typed)
+		if len(got) != 8 || got[0].Username != "can" || got[1].Username != "canan_group" || got[2].Username != "cansu_long_name" {
+			t.Errorf("%q gave %d: %+v", typed, len(got), got)
+		}
 	}
 }
 
@@ -359,34 +361,6 @@ func TestFriendFinderSuggest_ShouldIgnoreBigDeletedServersAndMutualFriendsWhoAre
 	f.exec(`UPDATE users SET deleted_at = CURRENT_TIMESTAMP WHERE id = 'goner'`)
 	if got := f.suggested(); got != "" {
 		t.Fatalf("a deleted account still counts as a mutual friend: %q", got)
-	}
-}
-
-func TestFriendship_DeleteShouldOnlyTakeWhatWasRead(t *testing.T) {
-	ctx, f := context.Background(), newFinderFixture(t)
-	repo := NewSQLiteFriendshipRepo(f.DB)
-	f.person("me", "")
-	f.person("you", "")
-	f.relate("you", "me", "pending")
-	read, err := repo.GetByPair(ctx, "me", "you")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.UpdateStatus(ctx, read.ID, models.FriendshipStatusAccepted); err != nil {
-		t.Fatal(err)
-	}
-
-	for name, remove := range map[string]func(context.Context, *models.Friendship) error{"delete": repo.Delete, "delete and dismiss": repo.DeleteAndDismiss} {
-		if err := remove(ctx, read); err == nil {
-			t.Errorf("%s of a request took the friendship it had become", name)
-		}
-	}
-	var rows, dismissed int
-	if err := f.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM friendships), (SELECT COUNT(*) FROM friend_suggestion_dismissals)`).Scan(&rows, &dismissed); err != nil {
-		t.Fatal(err)
-	}
-	if rows != 1 || dismissed != 0 {
-		t.Fatalf("%d friendships and %d dismissals, want 1 and 0", rows, dismissed)
 	}
 }
 

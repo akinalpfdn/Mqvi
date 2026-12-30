@@ -2,13 +2,11 @@ package services
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/akinalp/mqvi/models"
-	"github.com/akinalp/mqvi/pkg"
 	"github.com/akinalp/mqvi/repository"
 	"github.com/akinalp/mqvi/testutil"
 	"github.com/akinalp/mqvi/testutil/dbtest"
@@ -131,32 +129,6 @@ func TestFriendChanges_ShouldTellTheOtherDevicesOfWhoMadeThem(t *testing.T) {
 		x.must(err)
 	})
 	step("cross out", "ann:"+ws.OpFriendSuggestionDismissed, func() { x.must(x.finder.Dismiss(ctx, "ann", "bob")) })
-}
-
-// blockBetween blocks at the moment the service has read the friendship and is about to delete it.
-type blockBetween struct {
-	repository.FriendshipRepository
-	block func()
-}
-
-func (r *blockBetween) EndFriendship(ctx context.Context, userID, friendID string) error {
-	r.block()
-	return r.FriendshipRepository.EndFriendship(ctx, userID, friendID)
-}
-
-func TestRemoveFriend_ShouldNotTakeABlockMadeAtTheSameMoment(t *testing.T) {
-	ctx, x := context.Background(), newFriendFlow(t)
-	x.accept(x.request())
-	racing := NewFriendshipService(&blockBetween{x.repo, func() { x.must(x.blocks.BlockUser(ctx, "bob", "ann")) }},
-		repository.NewSQLiteUserRepo(x.f.DB), &testutil.MockEventPublisher{}, fakeURLSigner{})
-
-	if err := racing.RemoveFriend(ctx, "ann", "bob"); !errors.Is(err, pkg.ErrNotFound) {
-		t.Errorf("err = %v, want not found", err)
-	}
-
-	if blocked, err := x.repo.IsBlocked(ctx, "ann", "bob"); err != nil || !blocked {
-		t.Fatalf("the block is gone (blocked %v, %v)", blocked, err)
-	}
 }
 
 // Two requests that crossed are two rows, and both can be accepted.

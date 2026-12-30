@@ -20,13 +20,12 @@ type stubBlockFriendRepo struct {
 	rows map[string]*models.Friendship
 }
 
-func (s *stubBlockFriendRepo) GetByPair(_ context.Context, a, b string) (*models.Friendship, error) {
-	for _, f := range s.rows {
-		if (f.UserID == a && f.FriendID == b) || (f.UserID == b && f.FriendID == a) {
-			return f, nil
-		}
-	}
-	return nil, fmt.Errorf("%w: pair", pkg.ErrNotFound)
+func (s *stubBlockFriendRepo) InTx(_ context.Context, fn func(repository.FriendshipRepository) error) error {
+	return fn(s)
+}
+
+func (s *stubBlockFriendRepo) DeleteOpen(context.Context, string, string) (bool, error) {
+	return false, nil
 }
 
 func (s *stubBlockFriendRepo) GetDirected(_ context.Context, a, b string) (*models.Friendship, error) {
@@ -52,13 +51,9 @@ func (s *stubBlockFriendRepo) Create(_ context.Context, f *models.Friendship) er
 	return nil
 }
 
-func (s *stubBlockFriendRepo) Delete(_ context.Context, f *models.Friendship) error {
-	delete(s.rows, f.ID)
+func (s *stubBlockFriendRepo) Delete(_ context.Context, id string) error {
+	delete(s.rows, id)
 	return nil
-}
-
-func (s *stubBlockFriendRepo) DeleteAndDismiss(ctx context.Context, f *models.Friendship) error {
-	return s.Delete(ctx, f)
 }
 
 type stubBlockUserRepo struct{ repository.UserRepository }

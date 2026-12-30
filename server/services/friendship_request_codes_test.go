@@ -34,6 +34,17 @@ func (r *codesFriendRepo) GetByPair(context.Context, string, string) (*models.Fr
 	return r.existing, nil
 }
 
+func (r *codesFriendRepo) GetDirected(_ context.Context, userID, _ string) (*models.Friendship, error) {
+	if r.existing == nil || r.existing.UserID != userID {
+		return nil, pkg.ErrNotFound
+	}
+	return r.existing, nil
+}
+
+func (r *codesFriendRepo) InTx(_ context.Context, fn func(repository.FriendshipRepository) error) error {
+	return fn(r)
+}
+
 // The client words each refusal itself, so each must carry its code — never just server text.
 func TestSendRequest_RefusalsCarryACodeTheClientCanWord(t *testing.T) {
 	users := map[string]*models.User{

@@ -98,6 +98,7 @@
   "friendPickFromList": "Tam bu kullanıcı adında biri yok. Kişiyi aşağıdaki listeden seç.",
   "friendSearchEmpty": "Kimse bulunamadı. Kullanıcı adını tam biliyorsan yine de istek gönderebilirsin.",
   "friendSearchFailed": "Arama şu an çalışmıyor. Tam kullanıcı adını yazarak yine de istek gönderebilirsin.",
+  "friendActionFailed": "Bu işlem şu an yapılamadı. Birazdan tekrar dener misin?",
   "friendAdd": "Ekle",
   "friendState": "Arkadaşsınız",
   "friendStateRequested": "İstek gönderildi",
