@@ -72,9 +72,6 @@ internal class CameraXDevice(
         fun onBlocked(blocked: Boolean)
     }
 
-    /** In pixels of the web view. */
-    data class Box(val left: Float, val top: Float, val width: Int, val height: Int)
-
     class Session(val owner: Owner) {
         lateinit var provider: ProcessCameraProvider
         lateinit var camera: Camera
@@ -116,7 +113,7 @@ internal class CameraXDevice(
     private val main = ContextCompat.getMainExecutor(activity)
     private var backdrop: FrameLayout? = null
     private var view: PreviewView? = null
-    private var box: Box? = null
+    private var box: PageBox? = null
     private var current: Session? = null
     private var rotation = Surface.ROTATION_0
 
@@ -139,7 +136,7 @@ internal class CameraXDevice(
     // ─── The picture under the page ───
 
     /** Shows the picture's place. Black until the camera is there. */
-    fun show(box: Box) {
+    fun show(box: PageBox) {
         if (backdrop == null) {
             val parent = webView.parent as ViewGroup
             val preview = PreviewView(activity).apply {
@@ -165,7 +162,7 @@ internal class CameraXDevice(
     }
 
     /** True when the shape of the picture changed, so that it has to be cut anew. */
-    fun place(next: Box): Boolean {
+    fun place(next: PageBox): Boolean {
         val view = view ?: return false
         val before = box
         box = next

@@ -6,6 +6,13 @@ const native = vi.hoisted(() => {
   const listeners = new Map<string, (event: never) => void>();
   return {
     listeners,
+    gallery: {
+      open: vi.fn(), place: vi.fn(), show: vi.fn(), drop: vi.fn(), close: vi.fn(),
+      addListener: vi.fn(async (name: string, handler: (event: never) => void) => {
+        listeners.set(name, handler);
+        return { remove: async () => { if (listeners.get(name) === handler) listeners.delete(name); } };
+      }),
+    },
     plugin: {
       open: vi.fn(), close: vi.fn(), place: vi.fn(), turn: vi.fn(), take: vi.fn(), sound: vi.fn(), record: vi.fn(), stop: vi.fn(),
       setFlash: vi.fn(), setZoom: vi.fn(), focus: vi.fn(), discard: vi.fn(), openSettings: vi.fn(),
@@ -18,8 +25,13 @@ const native = vi.hoisted(() => {
 });
 vi.mock("@capacitor/core", async (load) => ({
   ...await load<typeof import("@capacitor/core")>(),
-  registerPlugin: () => native.plugin,
+  registerPlugin: (name: string) => (name === "ShotGallery" ? native.gallery : native.plugin),
 }));
+
+const hasShotGallery = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../../native/shotGallery", async (load) => ({ ...await load<typeof import("../../native/shotGallery")>(), hasShotGallery }));
+const pickNative = vi.hoisted(() => vi.fn());
+vi.mock("../../utils/nativePicker", async (load) => ({ ...await load<typeof import("../../utils/nativePicker")>(), pickNative }));
 
 import i18n from "../../i18n";
 import { useConfirmStore } from "../../stores/confirmStore";
@@ -83,6 +95,156 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("the gallery", () => {
+  const gallery = async () => { fireEvent.click(screen.getByRole("button", { name: "Gallery" })); await settle(); };
+  const picked = (...names: string[]) => ({ files: names.map((name) => ({ file: new File(["x"], name) })), skipped: [], oversized: [] });
+
+  it("should go on with what was taken and what was picked", async () => {
+    await open(5);
+    await tap();
+    pickNative.mockResolvedValueOnce(picked("old.jpg"));
+    await gallery();
+    expect(pickNative).toHaveBeenLastCalledWith("media", 1000, 4);
+    expect(result?.files.map((f) => f.name.slice(0, 5))).toEqual(["photo", "old.j"]);
+  });
+
+  it("should stay open when nothing is picked, and say what could not be brought", async () => {
+    await open();
+    await tap();
+    pickNative.mockResolvedValueOnce({ files: [], skipped: ["cloud.jpg"], oversized: [] });
+    await gallery();
+    expect(result).toBeUndefined();
+    expect(screen.getByRole("button", { name: "Next" })).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+  });
+});
+
+describe("the gallery row", () => {
+  const { gallery } = native;
+  const row = () => document.querySelector(".shot-gallery");
+  const next = () => screen.queryByRole<HTMLButtonElement>("button", { name: /^Next/ });
+  const mark = (id: string) => say("galleryPicking", { id });
+  const arrive = async (id: string) => {
+    await say("galleryPicked", { id, path: `/cache/shots/${id}`, size: 3, name: `${id}.jpg`, mimeType: "image/jpeg" });
+    await settle();
+  };
+  beforeEach(() => {
+    hasShotGallery.mockReturnValue(true);
+    for (const fn of Object.values(gallery)) if (fn !== gallery.addListener) fn.mockReset().mockResolvedValue(undefined);
+    gallery.open.mockResolvedValue({ shown: true, canGrow: true });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 500, 390, 130));
+  });
+  afterEach(() => { hasShotGallery.mockReturnValue(false); vi.restoreAllMocks(); });
+
+  it("should send marked photos on with the shots, in the order they came", async () => {
+    await open(5);
+    expect(gallery.open).toHaveBeenCalledWith({ box: { x: 0, y: 500, width: 390, height: 130 }, maxFiles: 5, maxBytes: 1000 });
+    await mark("a");
+    await tap();
+    // Its file is still on the way.
+    expect(next()).toBeDisabled();
+    await arrive("a");
+    expect(plugin.discard).toHaveBeenCalledWith({ path: "/cache/shots/a" });
+    fireEvent.click(next()!);
+    await settle();
+    expect(result?.files.map((f) => f.name.slice(0, 5))).toEqual(["photo", "a.jpg"]);
+    expect(gallery.close).toHaveBeenCalled();
+  });
+
+  it("should take a photo out again when its mark goes, also while its file is on the way", async () => {
+    await open();
+    await mark("a");
+    await arrive("a");
+    await mark("b");
+    await say("galleryUnpicked", { id: "a" });
+    await say("galleryUnpicked", { id: "b" });
+    await arrive("b");
+    expect(next()).toBeNull();
+    expect(plugin.discard).toHaveBeenCalledWith({ path: "/cache/shots/b" });
+  });
+
+  it("should take the mark away with the photo, and refuse one that has no room", async () => {
+    await open(2);
+    await tap();
+    await act(async () => {
+      for (const id of ["a", "b"]) native.listeners.get("galleryPicking")?.({ id } as never);
+    });
+    expect(gallery.drop.mock.calls).toEqual([[{ id: "b" }]]);
+    expect(toasts()).toEqual(["This message has no room for more files"]);
+    await arrive("a");
+    expect(shutter()).toBeDisabled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    expect(gallery.drop).toHaveBeenLastCalledWith({ id: "a" });
+    expect(shutter()).toBeEnabled();
+  });
+
+  it("should say what cannot be brought, and take its mark away", async () => {
+    await open();
+    await mark("a");
+    await say("galleryFailed", { id: "a", reason: "size" });
+    expect(toasts()).toHaveLength(1);
+    expect(gallery.drop).toHaveBeenCalledWith({ id: "a" });
+    expect(next()).toBeNull();
+  });
+
+  it("should make way for a question, a call that rings and a recording", async () => {
+    await open();
+    await tap();
+    const shown = () => gallery.show.mock.lastCall?.[0].shown;
+    expect(shown()).toBe(true);
+    await act(async () => { handleBack(); });
+    expect(shown()).toBe(false);
+    await act(async () => { useConfirmStore.getState().cancel(); });
+    expect(shown()).toBe(true);
+    await act(async () => { useP2PCallStore.setState({ incomingCall: { id: "c" } as never }); });
+    expect(shown()).toBe(false);
+    await act(async () => { useP2PCallStore.setState({ incomingCall: null }); });
+    await hold();
+    expect(shown()).toBe(false);
+    await release();
+  });
+
+  it("should grow when it is pulled up, and get low again with Back before the screen closes", async () => {
+    await open();
+    await say("galleryPulled", undefined);
+    expect(gallery.place).toHaveBeenLastCalledWith(expect.objectContaining({ large: true }));
+    await act(async () => { handleBack(); });
+    expect(gallery.place).toHaveBeenLastCalledWith(expect.objectContaining({ large: false }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("should follow the line over it when that is pulled", async () => {
+    await open();
+    const line = () => screen.getByRole("button", { name: /gallery/ });
+    const pull = (from: number, to: number) => {
+      fireEvent.touchStart(line(), { touches: [{ clientY: from }] });
+      fireEvent.touchMove(line(), { touches: [{ clientY: to }] });
+    };
+    pull(500, 495);
+    expect(line()).toHaveAttribute("aria-expanded", "false");
+    pull(500, 470);
+    expect(line()).toHaveAttribute("aria-expanded", "true");
+    pull(200, 240);
+    expect(line()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("should leave no gap on a phone without it", async () => {
+    gallery.open.mockResolvedValue({ shown: false });
+    await open();
+    expect(row()).toBeNull();
+  });
+
+  it("should keep what is here when the system takes it away", async () => {
+    await open();
+    await mark("a");
+    await arrive("a");
+    await mark("b");
+    await say("galleryGone", undefined);
+    expect(row()).toBeNull();
+    expect(next()).toBeEnabled();
+  });
+});
+
 describe("shooting", () => {
   it("should take a photo with a tap, bring it into the page and clear its file off the phone", async () => {
     await open();
@@ -91,7 +253,7 @@ describe("shooting", () => {
     expect(plugin.record).not.toHaveBeenCalled();
     expect(plugin.discard).toHaveBeenCalledWith({ path: "/cache/shots/0.jpg" });
     await tap();
-    fireEvent.click(screen.getByRole("button", { name: "Add (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next (2)" }));
     await settle();
     expect(result?.files.map((f) => [f.type, f.size])).toEqual([["image/jpeg", 3], ["image/jpeg", 3]]);
     expect(result?.files[0].name).toMatch(/^photo-\d{8}-\d{6}\.jpg$/);

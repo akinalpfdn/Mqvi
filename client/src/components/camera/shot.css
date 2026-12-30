@@ -5,9 +5,11 @@ html.shot-open body > :not(.shot-screen, .toast-container, .modal-backdrop-confi
 html.shot-open .ico-overlay { visibility: visible; z-index: 9500; }
 html.shot-open .modal-backdrop.modal-backdrop-confirm { z-index: 9600; }
 
-.shot-screen {
+.shot-screen, .photo-screen {
   --shot-ink: #fff;
   --shot-glass: rgba(0, 0, 0, .42);
+}
+.shot-screen {
   position: fixed;
   inset: 0;
   z-index: 9000;
@@ -30,7 +32,7 @@ html.shot-open .modal-backdrop.modal-backdrop-confirm { z-index: 9600; }
 @media (orientation: landscape) {
   .shot-picture { width: min(100%, calc((100dvh - var(--safe-area-inset-top) - var(--safe-area-inset-bottom)) * 16 / 9)); aspect-ratio: 16 / 9; }
 }
-.shot-screen svg {
+.shot-screen svg, .photo-screen > :where(:not(.phone-picker-drawer)) svg {
   width: 24px;
   height: 24px;
   fill: none;
@@ -55,6 +57,7 @@ html.shot-open .modal-backdrop.modal-backdrop-confirm { z-index: 9600; }
 span.shot-btn { background: none; }
 .shot-btn > span { position: absolute; right: 8px; bottom: 6px; font-size: 13px; font-weight: 700; }
 .shot-btn[data-on="true"] { color: var(--yellow); }
+:is(.shot-btn, .shot-next):disabled { opacity: .4; }
 .shot-btn[data-hidden="true"], .shot-hint[data-hidden="true"] { opacity: 0; }
 
 .shot-top {
@@ -98,6 +101,12 @@ span.shot-btn { background: none; }
   white-space: nowrap;
 }
 
+.shot-taken { display: flex; align-items: center; gap: 10px; width: min(100%, 460px); }
+.shot-taken > .shot-strip { flex: 1; min-width: 0; }
+.shot-next { position: relative; display: grid; place-items: center; flex: none; width: 60px; height: 60px; border: 0; border-radius: 50%; color: var(--t-on-primary); background: var(--primary); rotate: var(--shot-tilt, 0deg); }
+.shot-next > svg { width: 28px; height: 28px; stroke-width: 2.4; }
+.shot-next > span { position: absolute; right: 10px; bottom: 8px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 .shot-shutter {
   display: grid;
   place-items: center;
@@ -129,6 +138,18 @@ span.shot-btn { background: none; }
   font-variant-numeric: tabular-nums;
 }
 
+/* The system draws in it, over the page and from edge to edge. */
+.shot-gallery { align-self: stretch; height: 92px; margin-inline: calc((var(--safe-area-inset-left) + 14px) * -1) calc((var(--safe-area-inset-right) + 14px) * -1); }
+/* This one always has three in a row, as wide as it is given: less width makes a lower row of whole pictures. */
+.shot-gallery[data-grows="true"] { --row: min(16.8vw, 77px); align-self: center; width: calc(var(--row) * 3); height: var(--row); margin-inline: 0; }
+.shot-grow { touch-action: none; display: grid; place-items: center; width: 96px; height: 28px; margin-bottom: -10px; padding: 0; border: 0; background: none; }
+.shot-grow > span { width: 40px; height: 4px; border-radius: 2px; background: var(--shot-ink); box-shadow: 0 0 3px rgba(0, 0, 0, .6); }
+.shot-screen[data-large="true"] .shot-bottom { padding-bottom: var(--safe-area-inset-bottom); background: #000; }
+.shot-screen[data-large="true"] .shot-gallery { width: 100vw; height: 68dvh; }
+.shot-screen[data-large="true"] :is(.shot-controls, .shot-hint, .shot-zoom) { display: none; }
+.shot-arriving { display: grid; place-items: center; }
+.shot-strip .shot-arriving > .loading-indicator { width: 40px; height: auto; object-fit: contain; }
+
 .shot-strip { display: flex; gap: 8px; max-width: 100%; margin: 0; padding: 4px; overflow-x: auto; list-style: none; touch-action: pan-x; scrollbar-width: none; }
 .shot-strip > li { position: relative; flex: none; width: 54px; height: 72px; overflow: hidden; border-radius: 10px; background: var(--shot-glass); }
 .shot-strip :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
@@ -145,11 +166,11 @@ span.shot-btn { background: none; }
 
 @media (prefers-reduced-motion: no-preference) {
   .shot-screen { animation: shot-in .2s ease-out; }
-  .shot-btn { transition: rotate .25s cubic-bezier(.2,.75,.2,1), opacity .15s, scale .12s; }
-  .shot-btn:active, .shot-done:active { scale: .92; }
+  .shot-btn, .shot-next { transition: rotate .25s cubic-bezier(.2,.75,.2,1), opacity .15s, scale .12s; }
+  .shot-btn:active:not(:disabled), :is(.shot-done, .shot-next):active { scale: .92; }
   .shot-hint { transition: opacity .15s; }
   .shot-shutter > span { transition: scale .18s cubic-bezier(.2,.75,.2,1), border-radius .18s, background .18s; }
   .shot-shutter:active:not([data-recording="true"]) > span { scale: .86; }
-  .shot-strip > li, .shot-done, .shot-time, .shot-zoom > input { animation: vpIn .18s ease-out; }
+  .shot-strip > li, .shot-done, .shot-next, .shot-time, .shot-zoom > input { animation: vpIn .18s ease-out; }
 }
 @keyframes shot-in { from { opacity: 0; } }

@@ -77,7 +77,7 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
     }
 
     private fun opened(call: PluginCall) {
-        val box = box(call) ?: return call.reject("box is required")
+        val box = PageBox.of(call, activity) ?: return call.reject("box is required")
         scope.launch {
             shown = true
             device.show(box)
@@ -99,7 +99,7 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
 
     @PluginMethod
     fun place(call: PluginCall) {
-        val box = box(call) ?: return call.reject("box is required")
+        val box = PageBox.of(call, activity) ?: return call.reject("box is required")
         scope.launch {
             if (device.place(box)) camera.reshape()
             call.resolve()
@@ -214,16 +214,6 @@ internal class ShotCameraPlugin : Plugin(), ShotCamera.Listener, CameraXDevice.E
     }
 
     private fun isFull() = activity.cacheDir.usableSpace < 10L * 1024 * 1024
-
-    private fun box(call: PluginCall): CameraXDevice.Box? {
-        val box = call.getObject("box") ?: return null
-        val density = activity.resources.displayMetrics.density
-        fun px(key: String) = (box.optDouble(key, Double.NaN) * density).takeIf { it.isFinite() }
-        val width = px("width")?.toInt() ?: return null
-        val height = px("height")?.toInt() ?: return null
-        if (width <= 0 || height <= 0) return null
-        return CameraXDevice.Box(px("x")?.toFloat() ?: 0f, px("y")?.toFloat() ?: 0f, width, height)
-    }
 
     private fun json(shot: Shot) = JSObject().put("path", shot.file.path).put("size", shot.file.length())
         .put("width", shot.width).put("height", shot.height).put("durationMs", shot.durationMs)

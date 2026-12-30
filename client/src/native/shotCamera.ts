@@ -48,22 +48,28 @@ export function shotFailure(err: unknown): ShotFailure {
   return code === "denied" || code === "blocked" || code === "busy" || code === "storage" ? code : "failed";
 }
 
-function nameOf(shot: NativeShot, at: Date): string {
+function nameOf(mimeType: string, at: Date): string {
   const digits = (n: number) => String(n).padStart(2, "0");
   const day = `${at.getFullYear()}${digits(at.getMonth() + 1)}${digits(at.getDate())}`;
   const time = `${digits(at.getHours())}${digits(at.getMinutes())}${digits(at.getSeconds())}`;
-  return shot.mimeType === "video/mp4" ? `video-${day}-${time}.mp4` : `photo-${day}-${time}.jpg`;
+  return mimeType === "video/mp4" ? `video-${day}-${time}.mp4` : `photo-${day}-${time}.jpg`;
+}
+
+/** Where an element is on the page, for a native view that takes its place. */
+export function boxOf(el: HTMLElement): ShotBox {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return { x: left, y: top, width, height };
 }
 
 /** Brings a shot into the page and takes its file off the phone, whether that worked or not. */
-export async function readShot(shot: NativeShot): Promise<File> {
+export async function readShot(shot: Pick<NativeShot, "path" | "size" | "mimeType"> & { name?: string }): Promise<File> {
   try {
     const response = await fetch(Capacitor.convertFileSrc(shot.path));
     // Status 0: iOS serves files without one (see nativePicker.ts).
     if (response.status !== 0 && !response.ok) throw new Error(`could not read a shot: ${response.status}`);
     const blob = await response.blob();
     if (blob.size !== shot.size) throw new Error("a shot came back cut");
-    return new File([blob], nameOf(shot, new Date()), { type: shot.mimeType });
+    return new File([blob], shot.name ?? nameOf(shot.mimeType, new Date()), { type: shot.mimeType });
   } finally {
     void ShotCamera.discard({ path: shot.path }).catch(() => {});
   }

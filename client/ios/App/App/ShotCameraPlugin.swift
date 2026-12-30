@@ -75,7 +75,7 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// { front, box }. Rejects with blocked (iOS asks once, then only the settings help) or failed.
     @objc func open(_ call: CAPPluginCall) {
-        guard let box = box(call) else { return call.reject("box is required") }
+        guard let box = CGRect(box: call) else { return call.reject("box is required") }
         Task { @MainActor in
             guard await AVCaptureDevice.requestAccess(for: .video) else {
                 return call.reject("Camera permission denied", "blocked")
@@ -101,7 +101,7 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func place(_ call: CAPPluginCall) {
-        guard let box = box(call) else { return call.reject("box is required") }
+        guard let box = CGRect(box: call) else { return call.reject("box is required") }
         Task { @MainActor in
             self.device.place(box)
             call.resolve()
@@ -208,12 +208,6 @@ public class ShotCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     private static var isFull: Bool {
         let values = try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         return (values?.volumeAvailableCapacity ?? .max) < 10_000_000
-    }
-
-    private func box(_ call: CAPPluginCall) -> CGRect? {
-        guard let box = call.getObject("box"), let width = box["width"] as? Double, let height = box["height"] as? Double,
-              width >= 1, height >= 1 else { return nil }
-        return CGRect(x: box["x"] as? Double ?? 0, y: box["y"] as? Double ?? 0, width: width, height: height)
     }
 
     private static func json(_ shot: Shot) -> [String: Any] {

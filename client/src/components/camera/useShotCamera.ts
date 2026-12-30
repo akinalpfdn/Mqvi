@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { readShot, ShotCamera, shotFailure, type Ending, type Flash, type Lens, type NativeShot, type ShotBox, type ShotFailure } from "../../native/shotCamera";
+import { boxOf, readShot, ShotCamera, shotFailure, type Ending, type Flash, type Lens, type NativeShot, type ShotFailure } from "../../native/shotCamera";
 import type { ShotRequest } from "../../stores/shotCameraStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useToastStore } from "../../stores/toastStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 
-export type Taken = { id: number; file: File; url: string; isVideo: boolean };
+export type Taken = { id: number; file: File; url: string; isVideo: boolean; /** Its mark in the phone's gallery. */ galleryId?: string };
 type Trouble = Extract<ShotFailure, "denied" | "blocked" | "failed"> | "inUse";
 
 const ENDINGS: Partial<Record<Ending, string>> = {
@@ -14,13 +14,11 @@ const ENDINGS: Partial<Record<Ending, string>> = {
 };
 const FLASHES: Flash[] = ["off", "auto", "on"];
 
-function boxOf(el: HTMLElement): ShotBox {
-  const { left, top, width, height } = el.getBoundingClientRect();
-  return { x: left, y: top, width, height };
-}
-
-/** The camera of an open photo screen: what it can do now, what was shot, and what is in the way. */
-export function useShotCamera(request: ShotRequest, picture: HTMLElement | null) {
+/**
+ * The camera of an open photo screen: what it can do now, what was shot, and what is in the way. `arriving` counts files
+ * from the gallery that take room already.
+ */
+export function useShotCamera(request: ShotRequest, picture: HTMLElement | null, arriving: number) {
   const { t } = useTranslation("chat");
   const addToast = useToastStore((s) => s.addToast);
   const inCall = useP2PCallStore((s) => !!(s.activeCall || s._adoptCandidate));
@@ -45,18 +43,22 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null)
   const isRecording = useRef(false);
   const wasSilentTold = useRef(false);
 
+  const addFile = useCallback((file: File, galleryId?: string) => {
+    const url = URL.createObjectURL(file);
+    urls.current.add(url);
+    const id = nextId.current++;
+    setTaken((now) => [...now, { id, file, url, isVideo: file.type.startsWith("video/"), galleryId }]);
+  }, []);
+
   const add = useCallback(async (shot: NativeShot) => {
     try {
       const file = await readShot(shot);
-      if (!isMounted.current) return;
-      const url = URL.createObjectURL(file);
-      urls.current.add(url);
-      setTaken((now) => [...now, { id: nextId.current++, file, url, isVideo: shot.durationMs !== undefined }]);
+      if (isMounted.current) addFile(file);
     } catch (err) {
       console.error("[shotCamera] a shot could not be read:", err);
       if (isMounted.current) addToast("error", t("shotFailed"));
     }
-  }, [addToast, t]);
+  }, [addFile, addToast, t]);
 
   useEffect(() => {
     isMounted.current = true;
@@ -132,7 +134,7 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null)
     if (photosOnly && isRecording.current) void ShotCamera.stop().catch(() => {});
   }, [photosOnly]);
 
-  const isFull = taken.length >= request.maxFiles;
+  const isFull = taken.length + arriving >= request.maxFiles;
   const canShoot = !!lens && !trouble && !isFull;
 
   async function take() {
@@ -203,6 +205,10 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null)
     setTaken((now) => now.filter((shot) => shot.id !== id));
   }
 
+  function removeFromGallery(galleryId: string) {
+    setTaken((now) => now.filter((shot) => shot.galleryId !== galleryId));
+  }
+
   function retry() {
     setTrouble(null);
     setLens(null);
@@ -211,7 +217,7 @@ export function useShotCamera(request: ShotRequest, picture: HTMLElement | null)
 
   return {
     lens, trouble, flash, zoom, tilt, taken, isTaking, recordedMs, photosOnly, isFull, canShoot,
-    take, record, stop, turn, nextFlash, zoomTo, focus, remove, retry,
+    take, record, stop, turn, nextFlash, zoomTo, focus, addFile, remove, removeFromGallery, retry,
     openSettings: () => void ShotCamera.openSettings().catch(() => {}),
   };
 }

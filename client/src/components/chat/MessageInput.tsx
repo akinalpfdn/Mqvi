@@ -16,8 +16,7 @@ import { useRolesForServer } from "../../stores/roleStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
 import {
-  editMentions, isUndo, mentionBeingTyped, mentionsToTokens, moveMentions, pickMention,
-  type MentionSelection, type MentionText, type TextEdit,
+  editMentions, isUndo, mentionsToTokens, moveMentions, type MentionText, type TextEdit,
 } from "../../utils/mentions";
 import { textLeftAfterSend } from "../../utils/composerText";
 import { MAX_MESSAGE_LENGTH } from "../../utils/constants";
@@ -30,12 +29,14 @@ import {
 import EmojiPicker from "../shared/EmojiPicker";
 import PhoneExpressionPicker from "./PhoneExpressionPicker";
 import { useKeyboardPictures } from "./useKeyboardPictures";
+import { useMentionTyping } from "./useMentionTyping";
 import { usePhonePicker } from "./usePhonePicker";
 import GifPicker from "../shared/GifPicker";
 import StickerPicker from "../stickers/StickerPicker";
 import StickersModal from "../stickers/StickersModal";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
+import PhotoEditor from "../photo/PhotoEditor";
 import FilePreview from "./FilePreview";
 import MentionAutocomplete from "./MentionAutocomplete";
 import CommandAutocomplete from "./CommandAutocomplete";
@@ -79,6 +80,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const {
     mode,
     channelId,
+    channelName,
     serverId,
     canSend,
     sendMessage,
@@ -109,7 +111,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     else setLocal({ text, mentions });
   }
   function edit(change: TextEdit) {
-    const edited = editMentions({ text: content, mentions, before: undoRef.current }, change, { members, roles });
+    const edited = editMentions(readWritten(), change, { members, roles });
     write(edited);
     return edited;
   }
@@ -133,11 +135,10 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const [stickerPlace, setStickerPlace] = useState<string | null>(null);
   const closeStickers = useCallback(() => setStickerPlace(null), []);
 
-  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [commandQuery, setCommandQuery] = useState<string | null>(null);
-  const mentionStartRef = useRef<number>(-1);
-
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const readWritten = () => ({ text: content, mentions, before: undoRef.current });
+  const mention = useMentionTyping(textareaRef, readWritten, write);
   const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
   const panel = dock.picker?.panel;
   const expressionsOpen = panel === "emoji" || panel === "gif" || panel === "sticker";
@@ -156,7 +157,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
-  const { files, clearSentFiles, acceptFiles, pickFrom, handlePaste, handleFileSelect, handleFileRemove } =
+  const { files, clearSentFiles, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handleFileRemove } =
     useComposerFiles(() => { dock.close(); setShowAttachSheet(false); });
 
   useEffect(() => {
@@ -196,7 +197,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   }, [content, manualHeight]);
 
   /** `alone`: it went out by itself, so only the reply it answered goes. */
-  function clearInput(sentContent = content, alone = false) {
+  function clearInput(sentContent = content, alone = false, sentFiles = files) {
     if (draftId) {
       if (useAuthStore.getState().user?.id !== owner) return;
       useMobileStore.getState().updateDraft(draftId, (current) => {
@@ -212,7 +213,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       setLocal((current) => leftAfterSend(current, sentContent));
     }
     undoRef.current = undefined;
-    clearSentFiles();
+    clearSentFiles(sentFiles);
     setCommandQuery(null);
   }
 
@@ -248,20 +249,27 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     // Before the upload bar is touched: it belongs to the send that is running.
     if (sending.current) return;
     const upload = attachments.length && !sendsInBackground ? beginUpload() : undefined;
-    await runSend(() => sendMessage(text, attachments, replyingTo?.id, upload)).finally(() => endUpload(upload));
+    await runSend(() => sendMessage(text, attachments, replyingTo?.id, upload), { files: attachments }).finally(() => endUpload(upload));
+  }
+
+  /** From the photo editor. The composer holds them while they are sent, so what fails to go is still there. */
+  function sendPhotos(photos: File[]) {
+    if (useAuthStore.getState().user?.id !== owner) return;
+    photoEditor?.close();
+    void submit(mentionsToTokens(content, mentions).trim(), acceptFiles(photos));
   }
 
   /** A GIF or a sticker: a message of its own, whatever text and files the composer holds. */
-  const submitAlone = (send: () => Promise<boolean>) => runSend(send, true);
+  const submitAlone = (send: () => Promise<boolean>) => runSend(send, { alone: true });
 
-  async function runSend(send: () => Promise<boolean>, alone = false) {
+  async function runSend(send: () => Promise<boolean>, sent: { alone?: boolean; files?: File[] }) {
     if (sending.current) return;
     sending.current = true;
     setIsSending(true);
     try {
       const attempt = send();
       running.current = attempt.catch(() => false);
-      if (await attempt) clearInput(content, alone);
+      if (await attempt) clearInput(content, sent.alone, sent.files);
     } finally {
       sending.current = false;
       setIsSending(false);
@@ -270,7 +278,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (mentionQuery !== null || hasCommandSuggestion(commandQuery)) {
+    if (mention.query !== null || hasCommandSuggestion(commandQuery)) {
       if (["Enter", "Tab", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
         return;
       }
@@ -300,9 +308,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       sendTyping();
     }
 
-    const typing = isChatCommand(value) ? null : mentionBeingTyped(edited, cursorPos);
-    if (typing) mentionStartRef.current = typing.start;
-    setMentionQuery(typing?.query ?? null);
+    mention.typed(isChatCommand(value) ? null : edited, cursorPos);
   }
 
   function handleResizeStart(e: React.PointerEvent<HTMLDivElement>) {
@@ -333,30 +339,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-  }
-
-  function handleMentionSelect(mention: MentionSelection) {
-    const start = mentionStartRef.current;
-    if (start < 0) return;
-
-    const cursorPos = textareaRef.current?.selectionStart ?? content.length;
-    const picked = pickMention({ text: content, mentions, before: undoRef.current }, start, cursorPos, mention);
-    write(picked.written);
-    setMentionQuery(null);
-    mentionStartRef.current = -1;
-
-    requestAnimationFrame(() => {
-      if (textareaRef.current) {
-        textareaRef.current.selectionStart = picked.cursor;
-        textareaRef.current.selectionEnd = picked.cursor;
-        textareaRef.current.focus();
-      }
-    });
-  }
-
-  function handleMentionClose() {
-    setMentionQuery(null);
-    mentionStartRef.current = -1;
   }
 
   function handleCommandSelect(usage: string) {
@@ -467,13 +449,13 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
   return (
     <div className={phoneComposer ? "input-area phone-composer" : "input-area"}>
-      {mentionQuery !== null && mode !== "dm" && (
+      {mention.query !== null && mode !== "dm" && (
         <MentionAutocomplete
-          query={mentionQuery}
+          query={mention.query}
           participants={participants}
           serverId={serverId}
-          onSelect={handleMentionSelect}
-          onClose={handleMentionClose}
+          onSelect={mention.select}
+          onClose={mention.close}
         />
       )}
 
@@ -671,6 +653,15 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
               />
             )}
           </div>
+        )}
+        {photoEditor && (
+          <PhotoEditor files={photoEditor.files} maxFiles={photoEditor.maxFiles} maxBytes={photoEditor.maxBytes} hasStickers={hasStickers}
+            recipient={mode === "channel" ? `#${channelName}` : channelName}
+            caption={{
+              text: content, read: readWritten, write, edit: (change) => { sendTyping(); return edit(change); },
+              mentions: mode === "dm" ? undefined : { serverId, participants },
+            }}
+            onCamera={photoEditor.addFromCamera} onAdmit={photoEditor.admit} onClose={photoEditor.close} onSend={sendPhotos} />
         )}
         {stickerPlace && <StickersModal place={stickerPlace} onClose={closeStickers} />}
 
