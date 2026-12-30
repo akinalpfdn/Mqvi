@@ -280,6 +280,8 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   // ─── WS Event Handlers ───
 
   handleFriendRequestCreate: (data: FriendshipWithUser) => {
+    // A friend does not ask: this came late, or the friendship ended unheard. The server knows which.
+    if (get().friends.some((f) => f.user_id === data.user_id)) return get().handleFriendsChanged();
     set(live((s) => ({
       incoming: [data, ...s.incoming.filter((r) => r.user_id !== data.user_id)],
       suggestions: onlyStrangers(s.suggestions, [data]),

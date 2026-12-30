@@ -158,6 +158,27 @@ describe("the cross", () => {
   });
 });
 
+describe("a request from somebody who is a friend here", () => {
+  beforeEach(() => useFriendStore.setState({ friends: [row("x", "accepted")] }));
+
+  it("should not stand as a request nobody can accept when it came late", async () => {
+    api.listFriends.mockResolvedValue({ success: true, data: [row("x", "accepted")] });
+    api.listRequests.mockResolvedValue({ success: true, data: { incoming: [], outgoing: [] } });
+    store().handleFriendRequestCreate(row("x"));
+    await vi.waitFor(() => expect(store().requestsLoaded).toBe(true));
+    expect(store().incoming).toEqual([]);
+    expect(store().friends).toHaveLength(1);
+  });
+
+  it("should stand when the friendship ended without this device hearing of it", async () => {
+    api.listFriends.mockResolvedValue({ success: true, data: [] });
+    api.listRequests.mockResolvedValue({ success: true, data: { incoming: [row("x")], outgoing: [] } });
+    store().handleFriendRequestCreate(row("x"));
+    await vi.waitFor(() => expect(store().incoming).toHaveLength(1));
+    expect(store().friends).toEqual([]);
+  });
+});
+
 describe("what somebody is to the user", () => {
   it("should follow the lists, and the search's word while they are missing or could not be read", () => {
     const found = { user_id: "x", relation: "outgoing" as const };

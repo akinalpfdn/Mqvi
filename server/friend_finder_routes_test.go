@@ -45,7 +45,8 @@ func TestFriendFinderRoutes(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	initRoutes(mux, &Handlers{
-		Friendship: handlers.NewFriendshipHandler(services.NewFriendshipService(repository.NewSQLiteFriendshipRepo(f.DB), users, hub, signer), limit(2)),
+		Friendship: handlers.NewFriendshipHandler(services.NewFriendshipService(repository.NewSQLiteFriendshipRepo(f.DB), users, hub, signer,
+			services.NewRelations(repository.NewSQLiteFriendshipRepo(f.DB), hub)), limit(2)),
 		FriendFinder: handlers.NewFriendFinderHandler(
 			services.NewFriendFinderService(repository.NewSQLiteFriendFinderRepo(f.DB), hub, signer), limit(5), limit(5)),
 	}, groupAuthStub{}, users, nil, nil, nil, nil)

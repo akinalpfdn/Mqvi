@@ -35,23 +35,7 @@ func (s *dmService) GetOrCreateChannel(ctx context.Context, userID, otherUserID 
 	}
 
 	if existing != nil {
-		otherUser.PasswordHash = ""
-		otherUser.AvatarURL = s.urlSigner.SignURLPtr(otherUser.AvatarURL)
-		// An existing conversation can have unread messages. Reporting 0 here would make the
-		// API lie to anyone who seeds their badge from this response.
-		unread, err := s.dmRepo.CountUnread(ctx, userID, existing.ID)
-		if err != nil {
-			return nil, err
-		}
-		return &models.DMChannelWithUser{
-			ID:            existing.ID,
-			OtherUser:     otherUser,
-			Status:        existing.Status,
-			InitiatedBy:   existing.InitiatedBy,
-			CreatedAt:     existing.CreatedAt,
-			LastMessageAt: existing.LastMessageAt,
-			UnreadCount:   unread,
-		}, nil
+		return s.openedChannel(ctx, userID, otherUser, existing)
 	}
 
 	// Check friends_only at channel creation time (blocks DM window entirely)
@@ -69,7 +53,17 @@ func (s *dmService) GetOrCreateChannel(ctx context.Context, userID, otherUserID 
 		}
 	}
 
-	// Opening a conversation tells the other side and shares presence both ways.
+	// Opening a conversation tells the other side and shares presence both ways. In line with blocks: one made after this
+	// check waits until everything below is done.
+	ctx, done := s.relations.begin(ctx)
+	defer done()
+	// The other side may have opened it while this one waited.
+	if existing, err = s.dmRepo.GetChannelByUsers(ctx, user1, user2); err != nil {
+		return nil, fmt.Errorf("failed to check existing DM channel: %w", err)
+	}
+	if existing != nil {
+		return s.openedChannel(ctx, userID, otherUser, existing)
+	}
 	if err := s.rejectIfBlocked(ctx, isPlatformAdmin, userID, otherUserID); err != nil {
 		return nil, err
 	}
@@ -96,7 +90,7 @@ func (s *dmService) GetOrCreateChannel(ctx context.Context, userID, otherUserID 
 
 	// DM partners see each other's presence with or without a shared server. Each live connection
 	// loaded its peer list at connect, so a channel opened now has to be registered on them.
-	s.hub.AddPresencePeer(userID, otherUserID)
+	s.relations.syncPresence(ctx, userID, otherUserID)
 
 	// Notify both users (each sees the other as the "other user")
 	currentUser, err := s.userRepo.GetByID(ctx, userID)
@@ -120,6 +114,27 @@ func (s *dmService) GetOrCreateChannel(ctx context.Context, userID, otherUserID 
 	})
 
 	return result, nil
+}
+
+// openedChannel answers with a conversation that is there already.
+func (s *dmService) openedChannel(ctx context.Context, userID string, otherUser *models.User, existing *models.DMChannel) (*models.DMChannelWithUser, error) {
+	otherUser.PasswordHash = ""
+	otherUser.AvatarURL = s.urlSigner.SignURLPtr(otherUser.AvatarURL)
+	// An existing conversation can have unread messages. Reporting 0 here would make the
+	// API lie to anyone who seeds their badge from this response.
+	unread, err := s.dmRepo.CountUnread(ctx, userID, existing.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &models.DMChannelWithUser{
+		ID:            existing.ID,
+		OtherUser:     otherUser,
+		Status:        existing.Status,
+		InitiatedBy:   existing.InitiatedBy,
+		CreatedAt:     existing.CreatedAt,
+		LastMessageAt: existing.LastMessageAt,
+		UnreadCount:   unread,
+	}, nil
 }
 
 func (s *dmService) ListChannels(ctx context.Context, userID string) ([]models.DMChannelWithUser, error) {

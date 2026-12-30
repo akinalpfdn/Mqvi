@@ -95,6 +95,7 @@ func blockDMService(blocked bool, admins ...string) (*dmService, *blockDMRepo, *
 		hub:          hub,
 		blockChecker: fixedBlock{blocked: blocked},
 		urlSigner:    fakeURLSigner{},
+		relations:    NewRelations(&stubBlockFriendRepo{}, hub),
 	}, repo, hub
 }
 

@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"slices"
 	"sort"
 	"testing"
 )
@@ -245,5 +246,27 @@ func TestRemovePresencePeer_DoesNotRewriteTheCallersBackingArray(t *testing.T) {
 
 	if original[0] != "b" || original[1] != "c" {
 		t.Fatalf("the caller's slice was mutated: %v", original)
+	}
+}
+
+// A connection reads its peers before it is registered. A friendship or a block made in between reaches it all the same.
+func TestPresencePeers_FollowWhatChangesWhileAConnectionIsBeingSetUp(t *testing.T) {
+	h := NewHub()
+	read := []string{"blocked", "old"}
+	client := &Client{hub: h, userID: "a", presencePeerIDs: read, send: make(chan queuedFrame, 4)}
+	h.beginHandshake(client)
+
+	h.RemovePresencePeer("blocked", "a")
+	h.AddPresencePeer("a", "new")
+	h.AddPresencePeer("a", "undone")
+	h.RemovePresencePeer("a", "undone")
+	h.addClient(client)
+
+	got := slices.Sorted(slices.Values(client.presencePeerIDs))
+	if !slices.Equal(got, []string{"new", "old"}) {
+		t.Fatalf("peers %v, want [new old]", got)
+	}
+	if read[0] != "blocked" {
+		t.Fatal("the list the handler still holds was changed")
 	}
 }

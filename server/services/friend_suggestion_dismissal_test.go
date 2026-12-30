@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/akinalp/mqvi/models"
@@ -20,18 +21,67 @@ type friendFlow struct {
 	friends FriendshipService
 	blocks  BlockService
 	finder  FriendFinderService
-	sent    []string // "to:op"
+	calls   *recordingCallEnder
+	over    func(repository.FriendshipRepository) (FriendshipService, BlockService)
+
+	mu     sync.Mutex // two people act at once in some tests
+	sent   []string   // "to:op"
+	shared bool       // whether the live connections of the two carry each other's presence
+	seen   map[string]friendView
+}
+
+// friendView is what somebody's app shows of the other one, from nothing but the events it was sent.
+type friendView struct{ friend, incoming bool }
+
+// hear is an app taking an event.
+func (x *friendFlow) hear(userID string, event ws.Event) {
+	view := x.view(userID) // an app reads its lists again on friends_changed
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.sent = append(x.sent, userID+":"+event.Op)
+	switch event.Op {
+	case ws.OpFriendsChanged:
+		x.seen[userID] = view
+	case ws.OpFriendRequestCreate:
+		x.seen[userID] = friendView{x.seen[userID].friend, true}
+	case ws.OpFriendRequestAccept:
+		x.seen[userID] = friendView{friend: true}
+	case ws.OpFriendRequestDecline:
+		x.seen[userID] = friendView{friend: x.seen[userID].friend}
+	case ws.OpFriendRemove, ws.OpUserBlock:
+		x.seen[userID] = friendView{}
+	}
+}
+
+// view is what is stored between the two, as userID sees it.
+func (x *friendFlow) view(userID string) friendView {
+	x.t.Helper()
+	var view friendView
+	x.must(x.f.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM friendships WHERE status = 'accepted'),
+		EXISTS (SELECT 1 FROM friendships WHERE status = 'pending' AND friend_id = ?)`, userID).Scan(&view.friend, &view.incoming))
+	return view
 }
 
 // newFriendFlow puts ann and bob on one server, so each is suggested to the other until something forbids it.
 func newFriendFlow(t *testing.T) *friendFlow {
-	x := &friendFlow{t: t, f: dbtest.New(t)}
+	x := &friendFlow{t: t, f: dbtest.New(t), calls: &recordingCallEnder{}, seen: map[string]friendView{}}
 	hub := &testutil.MockEventPublisher{}
-	hub.BroadcastToUserFn = func(userID string, event ws.Event) { x.sent = append(x.sent, userID+":"+event.Op) }
+	hub.BroadcastToUserFn = x.hear
+	share := func(shared bool) func(string, string) {
+		return func(string, string) {
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			x.shared = shared
+		}
+	}
+	hub.AddPresencePeerFn, hub.RemovePresencePeerFn = share(true), share(false)
 	users := repository.NewSQLiteUserRepo(x.f.DB)
 	x.repo = repository.NewSQLiteFriendshipRepo(x.f.DB)
-	x.friends = NewFriendshipService(x.repo, users, hub, fakeURLSigner{})
-	x.blocks = NewBlockService(x.repo, users, hub, fakeURLSigner{}, &recordingCallEnder{})
+	relations := NewRelations(x.repo, hub)
+	x.over = func(repo repository.FriendshipRepository) (FriendshipService, BlockService) {
+		return NewFriendshipService(repo, users, hub, fakeURLSigner{}, relations), NewBlockService(repo, users, hub, fakeURLSigner{}, x.calls, relations)
+	}
+	x.friends, x.blocks = x.over(x.repo)
 	x.finder = NewFriendFinderService(repository.NewSQLiteFriendFinderRepo(x.f.DB), hub, fakeURLSigner{})
 	x.f.User("ann")
 	x.f.User("bob")

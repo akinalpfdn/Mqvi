@@ -249,13 +249,14 @@ func initServices(db *sql.DB, repos *Repositories, hub serviceHub, cfg *config.C
 	readStateService := services.NewReadStateService(repos.ReadState, channelPermService)
 
 	// BlockService before DMService (DMService uses it as BlockChecker)
-	blockService := services.NewBlockService(repos.Friendship, repos.User, hub, urlSigner, p2pCallService)
+	relations := services.NewRelations(repos.Friendship, hub)
+	blockService := services.NewBlockService(repos.Friendship, repos.User, hub, urlSigner, p2pCallService, relations)
 
 	// DMSettingsService before DMService (DMService uses it as DMSettingsUnhider)
 	dmSettingsService := services.NewDMSettingsService(repos.DMSettings, repos.DM, hub)
 
-	friendshipService := services.NewFriendshipService(repos.Friendship, repos.User, hub, urlSigner)
-	dmService := services.NewDMService(repos.DM, repos.User, hub, blockService, friendshipService, dmSettingsService, urlSigner, fileLocator, storageService)
+	friendshipService := services.NewFriendshipService(repos.Friendship, repos.User, hub, urlSigner, relations)
+	dmService := services.NewDMService(repos.DM, repos.User, hub, blockService, friendshipService, dmSettingsService, urlSigner, fileLocator, storageService, relations)
 	friendshipService.SetDMAcceptor(dmService) // auto-accept pending DMs when friendship is accepted
 	p2pCallService.SetCallLogger(dmService)    // P2P calls write a call-log entry into the DM history
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/akinalp/mqvi/models"
@@ -38,22 +39,25 @@ type FriendRequestsResponse struct {
 type friendshipService struct {
 	friendRepo  repository.FriendshipRepository
 	userRepo    repository.UserRepository
-	hub         ws.BroadcastAndRegisterPeers
+	hub         ws.Broadcaster
 	dmAcceptor  DMRequestAcceptor
 	urlSigner   FileURLSigner
+	relations   *Relations
 }
 
 func NewFriendshipService(
 	friendRepo repository.FriendshipRepository,
 	userRepo repository.UserRepository,
-	hub ws.BroadcastAndRegisterPeers,
+	hub ws.Broadcaster,
 	urlSigner FileURLSigner,
+	relations *Relations,
 ) FriendshipService {
 	return &friendshipService{
 		friendRepo: friendRepo,
 		userRepo:   userRepo,
 		hub:        hub,
 		urlSigner:  urlSigner,
+		relations:  relations,
 	}
 }
 
@@ -92,7 +96,13 @@ func (s *friendshipService) SendRequest(ctx context.Context, senderID string, re
 	if senderID == target.ID {
 		return nil, pkg.WithCode(fmt.Errorf("%w: cannot send friend request to yourself", pkg.ErrBadRequest), pkg.CodeFriendSelf)
 	}
+	sender, err := s.userRepo.GetByID(ctx, senderID)
+	if err != nil {
+		return nil, err
+	}
 
+	ctx, done := s.relations.begin(ctx)
+	defer done()
 	now := time.Now().UTC()
 	friendship := &models.Friendship{
 		ID:        uuid.New().String(),
@@ -135,11 +145,6 @@ func (s *friendshipService) SendRequest(ctx context.Context, senderID string, re
 		return s.announceAccepted(ctx, accepted, senderID)
 	}
 	s.tellOwnDevices(senderID)
-
-	sender, err := s.userRepo.GetByID(ctx, senderID)
-	if err != nil {
-		return nil, err
-	}
 
 	result := &models.FriendshipWithUser{
 		ID:               friendship.ID,
@@ -198,6 +203,7 @@ func acceptPending(ctx context.Context, tx repository.FriendshipRepository, requ
 }
 
 // announceAccepted tells everybody concerned of a new friendship and returns it as the one who accepted sees it.
+// Called within the turn.
 func (s *friendshipService) announceAccepted(ctx context.Context, existing *models.Friendship, acceptorID string) (*models.FriendshipWithUser, error) {
 	s.tellOwnDevices(acceptorID)
 
@@ -205,18 +211,17 @@ func (s *friendshipService) announceAccepted(ctx context.Context, existing *mode
 	if otherID == acceptorID {
 		otherID = existing.FriendID
 	}
-	sender, err := s.userRepo.GetByID(ctx, otherID)
-	if err != nil {
-		return nil, err
-	}
-	acceptor, err := s.userRepo.GetByID(ctx, acceptorID)
-	if err != nil {
-		return nil, err
-	}
-
 	// Friends see each other's presence with or without a shared server, and each live connection
 	// loaded its peer list at connect — so a friendship made now has to be registered on them.
-	s.hub.AddPresencePeer(otherID, acceptorID)
+	s.relations.syncPresence(ctx, otherID, acceptorID)
+
+	sender, senderErr := s.userRepo.GetByID(ctx, otherID)
+	acceptor, acceptorErr := s.userRepo.GetByID(ctx, acceptorID)
+	if err := errors.Join(senderErr, acceptorErr); err != nil {
+		// The friendship is there all the same: let the other side read it.
+		s.tellOwnDevices(otherID)
+		return nil, err
+	}
 
 	// Notify original sender
 	s.hub.BroadcastToUser(otherID, ws.Event{
@@ -236,7 +241,10 @@ func (s *friendshipService) announceAccepted(ctx context.Context, existing *mode
 
 	// Auto-accept any pending DM requests between the two users
 	if s.dmAcceptor != nil {
-		_ = s.dmAcceptor.AcceptPendingChannels(ctx, otherID, acceptorID)
+		if err := s.dmAcceptor.AcceptPendingChannels(ctx, otherID, acceptorID); err != nil {
+			// The friendship stands; the message request stays for its receiver to answer.
+			log.Printf("[friends] accept pending DMs of %s and %s: %v", otherID, acceptorID, err)
+		}
 	}
 
 	return &models.FriendshipWithUser{
@@ -253,6 +261,8 @@ func (s *friendshipService) announceAccepted(ctx context.Context, existing *mode
 }
 
 func (s *friendshipService) AcceptRequest(ctx context.Context, userID, requestID string) (*models.FriendshipWithUser, error) {
+	ctx, done := s.relations.begin(ctx)
+	defer done()
 	var accepted *models.Friendship
 	if err := s.friendRepo.InTx(ctx, func(tx repository.FriendshipRepository) error {
 		request, err := tx.GetByID(ctx, requestID)
@@ -281,6 +291,8 @@ func (s *friendshipService) tellOwnDevices(userID string) {
 
 // DeclineRequest declines or cancels a friend request. Both sender and recipient can do this.
 func (s *friendshipService) DeclineRequest(ctx context.Context, userID, requestID string) error {
+	ctx, done := s.relations.begin(ctx)
+	defer done()
 	var friendship *models.Friendship
 	if err := s.friendRepo.InTx(ctx, func(tx repository.FriendshipRepository) error {
 		var err error
@@ -324,6 +336,8 @@ func (s *friendshipService) DeclineRequest(ctx context.Context, userID, requestI
 }
 
 func (s *friendshipService) RemoveFriend(ctx context.Context, userID, targetUserID string) error {
+	ctx, done := s.relations.begin(ctx)
+	defer done()
 	if err := s.friendRepo.InTx(ctx, func(tx repository.FriendshipRepository) error {
 		friendship, err := tx.GetByPair(ctx, userID, targetUserID)
 		if err != nil {
@@ -344,9 +358,9 @@ func (s *friendshipService) RemoveFriend(ctx context.Context, userID, targetUser
 
 	// Removing the friendship also cancels outstanding group returns.
 	syncGroupDMs(s.hub, []string{userID, targetUserID})
-	// The friendship was the only thing entitling them to each other's presence unless they also
-	// share a server; withdraw it now rather than at the next reconnect.
-	s.hub.RemovePresencePeer(userID, targetUserID)
+	// Without a conversation or a shared server nothing entitles them to each other's presence any more; withdraw it
+	// now rather than at the next reconnect.
+	s.relations.syncPresence(ctx, userID, targetUserID)
 
 	s.hub.BroadcastToUser(targetUserID, ws.Event{
 		Op: ws.OpFriendRemove,

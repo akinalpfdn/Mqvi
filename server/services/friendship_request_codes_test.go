@@ -15,6 +15,10 @@ type codesUserRepo struct {
 	users map[string]*models.User
 }
 
+func (r *codesUserRepo) GetByID(context.Context, string) (*models.User, error) {
+	return &models.User{}, nil
+}
+
 func (r *codesUserRepo) GetActiveByUsername(_ context.Context, username string) (*models.User, error) {
 	if u, ok := r.users[username]; ok {
 		return u, nil
@@ -67,7 +71,7 @@ func TestSendRequest_RefusalsCarryACodeTheClientCanWord(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := NewFriendshipService(&codesFriendRepo{existing: tc.existing}, &codesUserRepo{users: users}, nil, fakeURLSigner{})
+			svc := NewFriendshipService(&codesFriendRepo{existing: tc.existing}, &codesUserRepo{users: users}, nil, fakeURLSigner{}, NewRelations(nil, nil))
 
 			_, err := svc.SendRequest(context.Background(), "u-me", &models.SendFriendRequestRequest{Username: tc.username})
 

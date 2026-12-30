@@ -91,35 +91,24 @@ func (r *sqliteFriendshipRepo) GetByPair(ctx context.Context, userID, friendID s
 	return &f, nil
 }
 
-// ListFriends returns accepted friends with user info.
-// UNION covers both directions (I sent + they accepted, they sent + I accepted).
-// ListPresencePeerIDs answers "who is entitled to this user's presence without necessarily sharing
-// a server with them" — accepted friends, plus anyone they hold a DM channel with.
-//
-// Presence is otherwise scoped to shared servers, which the hub can work out in memory. This is
-// the part it cannot, so it is loaded once at connect rather than queried per idle flip.
-// Soft-deleted users are excluded, matching ListFriends.
-func (r *sqliteFriendshipRepo) ListPresencePeerIDs(ctx context.Context, userID string) ([]string, error) {
-	query := `
-		SELECT DISTINCT peer FROM (
-			SELECT f.friend_id AS peer FROM friendships f
-			JOIN users u ON u.id = f.friend_id
-			WHERE f.user_id = ? AND f.status = 'accepted' AND u.deleted_at IS NULL
-			UNION
-			SELECT f.user_id AS peer FROM friendships f
-			JOIN users u ON u.id = f.user_id
-			WHERE f.friend_id = ? AND f.status = 'accepted' AND u.deleted_at IS NULL
-			UNION
-			SELECT d.user2_id AS peer FROM dm_channels d
-			JOIN users u ON u.id = d.user2_id
-			WHERE d.user1_id = ? AND u.deleted_at IS NULL
-			UNION
-			SELECT d.user1_id AS peer FROM dm_channels d
-			JOIN users u ON u.id = d.user1_id
-			WHERE d.user2_id = ? AND u.deleted_at IS NULL
-		) WHERE peer != ?`
+// presencePeers selects who is entitled to the presence of ?1 without necessarily sharing a server with them: accepted
+// friends and anyone they hold a DM channel with, blocks either way left out. Soft-deleted users are excluded, matching
+// ListFriends.
+const presencePeers = `
+	SELECT peer FROM (
+		SELECT friend_id AS peer FROM friendships WHERE user_id = ?1 AND status = 'accepted'
+		UNION SELECT user_id FROM friendships WHERE friend_id = ?1 AND status = 'accepted'
+		UNION SELECT user2_id FROM dm_channels WHERE user1_id = ?1
+		UNION SELECT user1_id FROM dm_channels WHERE user2_id = ?1
+	) JOIN users u ON u.id = peer
+	WHERE peer <> ?1 AND u.deleted_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM friendships b WHERE b.status = 'blocked'
+			AND ((b.user_id = ?1 AND b.friend_id = peer) OR (b.user_id = peer AND b.friend_id = ?1)))`
 
-	rows, err := r.db.QueryContext(ctx, query, userID, userID, userID, userID, userID)
+// ListPresencePeerIDs is loaded once at connect: presence is otherwise scoped to shared servers, which the hub can work
+// out in memory, and this is the part it cannot.
+func (r *sqliteFriendshipRepo) ListPresencePeerIDs(ctx context.Context, userID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, presencePeers, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list presence peers: %w", err)
 	}
@@ -139,6 +128,17 @@ func (r *sqliteFriendshipRepo) ListPresencePeerIDs(ctx context.Context, userID s
 	return peers, nil
 }
 
+func (r *sqliteFriendshipRepo) SharePresence(ctx context.Context, userA, userB string) (bool, error) {
+	var share bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (`+presencePeers+` AND peer = ?2)`, userA, userB).Scan(&share)
+	if err != nil {
+		return false, fmt.Errorf("friendship share presence: %w", err)
+	}
+	return share, nil
+}
+
+// ListFriends returns accepted friends with user info.
+// UNION covers both directions (I sent + they accepted, they sent + I accepted).
 func (r *sqliteFriendshipRepo) ListFriends(ctx context.Context, userID string) ([]models.FriendshipWithUser, error) {
 	// Soft-deleted/tombstone users are excluded — friendship row stays in DB
 	// (so a recovered user reappears in the list automatically), but they
