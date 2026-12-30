@@ -52,6 +52,14 @@ import kotlin.coroutines.resumeWithException
 
 internal enum class Flash { OFF, AUTO, ON }
 
+/** [lit]: the camera has a light. A front one without uses the screen, which CameraX refuses for any other. */
+internal fun photoFlash(flash: Flash, front: Boolean, lit: Boolean) = when {
+    flash == Flash.ON && lit -> ImageCapture.FLASH_MODE_ON
+    flash == Flash.ON && front -> ImageCapture.FLASH_MODE_SCREEN
+    flash == Flash.AUTO && lit -> ImageCapture.FLASH_MODE_AUTO
+    else -> ImageCapture.FLASH_MODE_OFF
+}
+
 /**
  * The phone's camera through CameraX, its picture under the page: the page is see-through while the photo screen is open
  * and draws the controls over it.
@@ -299,11 +307,7 @@ internal class CameraXDevice(
 
     private fun applyFlash(session: Session) {
         val lit = session.camera.cameraInfo.hasFlashUnit()
-        session.photo.flashMode = when (flash) {
-            Flash.OFF -> ImageCapture.FLASH_MODE_OFF
-            Flash.AUTO -> if (lit) ImageCapture.FLASH_MODE_AUTO else ImageCapture.FLASH_MODE_OFF
-            Flash.ON -> if (lit) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_SCREEN
-        }
+        session.photo.flashMode = photoFlash(flash, session.front, lit)
         if (lit) session.camera.cameraControl.enableTorch(session.recording && flash == Flash.ON)
     }
 

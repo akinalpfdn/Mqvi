@@ -41,7 +41,7 @@ export type ComposerSend = {
 };
 
 /** What a field gets back. */
-export type Returned = Pick<ComposerSend, "written" | "files" | "reply">;
+export type Returned = Pick<ComposerSend, "id" | "written" | "files" | "reply">;
 
 type ComposerSendState = {
   sends: Record<string, ComposerSend[]>;
@@ -123,8 +123,40 @@ function remove(key: string, id: number): ComposerSend | undefined {
   return send;
 }
 
+/** What came back since something was last sent from the field, by the order it was sent in. */
+const returned = new Map<string, Pick<ComposerSend, "id" | "written" | "files">[]>();
+
+function part({ text, mentions }: MentionText, from: number, to = text.length): MentionText {
+  return {
+    text: text.slice(from, to),
+    mentions: mentions.filter((m) => m.start >= from && m.end <= to).map((m) => ({ ...m, start: m.start - from, end: m.end - from })),
+  };
+}
+
+/** The field's text with what came back: behind what was sent earlier, as far as that still stands there, and before the rest. */
+export function placeText(key: string, { id, written }: Pick<Returned, "id" | "written">, now: MentionText): MentionText {
+  if (!written.text) return now;
+  let at = 0;
+  for (const { id: other, written: { text } } of returned.get(key) ?? []) {
+    if (other >= id) break;
+    if (!text) continue;
+    const end = at + text.length;
+    if (!now.text.startsWith(text, at) || (end < now.text.length && now.text[end] !== "\n")) break;
+    at = end + 1;
+  }
+  if (!at) return joinWritten(written, now);
+  return joinWritten(joinWritten(part(now, 0, at - 1), written), part(now, at));
+}
+
+/** The same for its files. */
+export function placeFiles(key: string, { id, files }: Pick<Returned, "id" | "files">, now: File[]): File[] {
+  const earlier = (returned.get(key) ?? []).filter((one) => one.id < id).flatMap((one) => one.files);
+  const at = Math.max(-1, ...earlier.map((file) => now.indexOf(file))) + 1;
+  return [...now.slice(0, at), ...files, ...now.slice(at)];
+}
+
 function giveBack(key: string, send: ComposerSend) {
-  const { written, files, reply, photos, hasDraft } = send;
+  const { id, written, files, reply, photos, hasDraft } = send;
   const field = fields.get(key);
   // The editor lies over the field, and keeps every step. Without it they come back as the finished files.
   const isEditing = !field || key in usePhotoSessionStore.getState().sessions;
@@ -132,10 +164,11 @@ function giveBack(key: string, send: ComposerSend) {
   if (photos?.session.items.length && isEditing) usePhotoSessionStore.getState().putBack(key, photos.session);
   else if (photos) discardSession(photos.session);
   const others = photos && isEditing ? files.filter((file) => !photos.idOf.has(file)) : files;
-  if (field) return field({ written, files: others, reply });
+  returned.set(key, [...returned.get(key) ?? [], { id, written, files: others }].sort((a, b) => a.id - b.id));
+  if (field) return field({ id, written, files: others, reply });
   others.forEach(releaseNativeFile);
   if (hasDraft) {
-    useMobileStore.getState().updateDraft(key, (draft) => ({ ...draft, ...joinWritten(written, draft), reply: draft.reply ?? reply }));
+    useMobileStore.getState().updateDraft(key, (draft) => ({ ...draft, ...placeText(key, send, draft), reply: draft.reply ?? reply }));
   }
 }
 
@@ -183,6 +216,8 @@ export const useComposerSendStore = create<ComposerSendState>((set, get) => ({
   add: (key, send) => {
     const { nextId } = get();
     set({ nextId: nextId + 1 });
+    // It took what the field held along.
+    if (!send.alone) returned.delete(key);
     replace(key, [...listOf(key), { ...send, id: nextId, nonce: randomId() }]);
     void run(key);
     return nextId;
@@ -219,7 +254,7 @@ export const useComposerSendStore = create<ComposerSendState>((set, get) => ({
  * longer in. No text comes back and nothing that waits goes out; photos stay with the conversation, as those in the editor do.
  */
 export function endSends(isOver: (key: string) => boolean) {
-  for (const key of [...tried.keys()].filter(isOver)) tried.delete(key);
+  for (const kept of [tried, returned]) for (const key of [...kept.keys()].filter(isOver)) kept.delete(key);
   for (const key of Object.keys(useComposerSendStore.getState().sends).filter(isOver)) {
     const all = listOf(key).map((send) => ({ ...send, written: NOTHING_WRITTEN, reply: null }));
     replace(key, all.filter((send) => send.stopper));
@@ -235,6 +270,7 @@ export function resetComposerSends() {
   const all = Object.values(useComposerSendStore.getState().sends).flat();
   useComposerSendStore.setState({ sends: {}, progress: {} });
   tried.clear();
+  returned.clear();
   for (const { stopper, files, photos } of all) {
     stopper?.abort();
     files.forEach(releaseNativeFile);

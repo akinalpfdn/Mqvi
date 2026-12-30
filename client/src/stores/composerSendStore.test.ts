@@ -109,6 +109,22 @@ describe("composerSendStore", () => {
     expect(released()).toEqual(["v"]);
   });
 
+  it("should put what comes back where it was sent, also when a later one was given up first or a text was changed", async () => {
+    useMobileStore.getState().updateDraft("k", (d) => ({ ...d, text: "later" }));
+    const two = file("2");
+    send("one");
+    const id = send("two", [two]);
+    store().takeAway("k", id, two);
+    calls[0].answer(false);
+    await settle();
+    expect(draft()).toBe("one\ntwo\nlater");
+    send("three");
+    useMobileStore.getState().updateDraft("k", (d) => ({ ...d, text: "one!\ntwo" }));
+    calls[1].answer(false);
+    await settle();
+    expect(draft()).toBe("three\none!\ntwo");
+  });
+
   it("should count a send that breaks off as one that did not go", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     send("a", [], { go: async () => { throw new Error("no key"); } });

@@ -518,6 +518,30 @@ describe("a video of the phone", () => {
     expect(sentFiles()).toEqual([["video-1.mp4"]]);
   });
 
+  it("should say which video is too long before it makes any, whichever is on the screen", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    phone.probe.mockImplementation(async ({ path }: { path: string }) => ({ ...facts, isPlain: false, durationMs: path.includes("long") ? 10 * 3_600_000 : facts.durationMs }));
+    await shoot({ files: [film(), { ...film(), path: "/shots/long.mp4", name: "long.mp4" }] });
+    const picks = () => screen.getAllByRole("button", { name: /^Video \d/ });
+    fireEvent.click(picks()[0]);
+    await settle();
+    await press("Send");
+    expect(phone.render).not.toHaveBeenCalled();
+    expect(toasts()).toEqual(["This video is too long for one message. Shorten it."]);
+    expect(picks()[1]).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("should show the one that could not be made", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    phone.probe.mockResolvedValue({ ...facts, isPlain: false });
+    phone.render.mockRejectedValueOnce({ code: "failed" });
+    await shoot({ files: [film(), photo("b.jpg")] });
+    fireEvent.click(screen.getByRole("button", { name: /^Photo \d/ }));
+    await settle();
+    await press("Send");
+    expect(screen.getByRole("button", { name: /^Video \d/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("should send one whose size the phone does not know", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     phone.probe.mockRejectedValue({ code: "failed" });
@@ -1015,6 +1039,34 @@ describe("while an earlier message is still on its way", () => {
     await answer(1, true);
     expect(sentFiles()).toEqual([["done-1.jpg"], ["done-3.jpg"]]);
     expect(previews()).toBe(1);
+  });
+
+  it("should give back several in the order they were sent, before what was written since", async () => {
+    const { answer, sendPhoto } = slowly();
+    const type = (value: string) => fireEvent.change(field(), { target: { value } });
+    type("one");
+    await press("Send");
+    await sendPhoto("2.jpg", "two");
+    await sendPhoto("3.jpg", "three");
+    type("later");
+    for (const at of [0, 1, 2]) await answer(at, false);
+    expect(field().value).toBe("one\ntwo\nthree\nlater");
+    await press("Send");
+    expect(sentFiles().at(-1)).toEqual(["done-2.jpg", "done-3.jpg"]);
+  });
+
+  it("should keep that order in the draft and the editor when the conversation is closed", async () => {
+    const { answer, sendPhoto, show } = slowly();
+    await sendPhoto("1.jpg", "one");
+    await sendPhoto("2.jpg", "two");
+    await sendPhoto("3.jpg", "three");
+    await show({ channelId: "other" });
+    for (const at of [0, 1, 2]) await answer(at, false);
+    await show();
+    expect(caption().value).toBe("one\ntwo\nthree");
+    files.finishPhoto.mockClear();
+    await press("Send");
+    expect(files.finishPhoto.mock.calls.map(([file]) => file.name)).toEqual(["1.jpg", "2.jpg", "3.jpg"]);
   });
 
   /** What the server knows a repeated message by. */

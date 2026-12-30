@@ -130,6 +130,13 @@ async function movingLayer(stamp: Stamp & { moving: Blob }, edit: Edit, view: Ma
   return { ...place, frames: await framesOnce(stamp.moving, making) };
 }
 
+async function stillLayer(canvas: HTMLCanvasElement): Promise<string> {
+  const picture = await blobOf(canvas, "image/png");
+  // As in photoFile.ts: not whenever the page cleans up.
+  canvas.width = canvas.height = 0;
+  return base64Of(picture);
+}
+
 /** The whole job. The look, the layers and the size are those of the plan, whose sides are even. */
 export async function videoJob(video: PhoneVideo, facts: VideoFacts, edit: Edit, plan: VideoPlan, making: Making): Promise<VideoJob> {
   const size = { width: facts.width, height: facts.height };
@@ -142,7 +149,7 @@ export async function videoJob(video: PhoneVideo, facts: VideoFacts, edit: Edit,
   const layers: VideoLayer[] = [];
   for (const layer of layersOf(edit)) {
     layers.push("moving" in layer ? await movingLayer(layer.moving, edit, view, scale, making)
-      : { data: await base64Of(await blobOf(paintFinished(null, size, layer.still, scale), "image/png")) });
+      : { data: await stillLayer(paintFinished(null, size, layer.still, scale)) });
   }
   return {
     path: video.path, startMs: edit.clip?.startMs ?? 0, endMs: edit.clip?.endMs ?? facts.durationMs,

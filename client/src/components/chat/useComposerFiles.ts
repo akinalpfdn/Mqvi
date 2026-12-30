@@ -177,9 +177,9 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
     replace(current.current.filter((file) => !sent.includes(file)));
   }
 
-  /** Of a send that did not go: more than a message takes rather than fewer than there were. */
-  function takeBack(returned: File[]) {
-    replace([...returned, ...current.current]);
+  /** For what comes back from a send: more than a message takes rather than fewer than there were. */
+  function rearrange(by: (now: File[]) => File[]) {
+    replace(by(current.current));
   }
 
   /** What the photo editor works on, null while it is closed. */
@@ -190,5 +190,5 @@ export function useComposerFiles(conversation: string, closePicker: () => void) 
     admit: (media: Media[], held: number) => admit(media, held, true),
   };
 
-  return { files, fit, handOver, takeBack, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };
+  return { files, fit, handOver, rearrange, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove };
 }

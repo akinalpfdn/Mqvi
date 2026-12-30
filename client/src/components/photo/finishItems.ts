@@ -13,6 +13,8 @@ import { videoJob } from "../../utils/videoLayers";
 /** The chat text for why it did not work; null when the user stopped it. */
 export class NotFinished extends Error {
   readonly says: string | null;
+  /** The one that it was about. */
+  itemId?: number;
   constructor(says: string | null, cause?: unknown) {
     super(says ?? "stopped", { cause });
     this.says = says;
@@ -37,6 +39,13 @@ export function outcomeOf(video: PhoneVideo, facts: VideoFacts, edit: Edit, maxB
   const size = { width: facts.width, height: facts.height };
   if (isUntouched(edit, size) && facts.isPlain && video.size <= maxBytes) return { asIs: true };
   return { plan: planVideo(edit.look.crop, lengthOf(facts, edit), facts.hasSound && !edit.clip?.isMuted, maxBytes) };
+}
+
+/** Known of a video as soon as it was opened. */
+export function isTooLong({ media, facts, history }: PhotoItem, maxBytes: number): boolean {
+  if (!isPhoneVideo(media) || !facts || !history) return false;
+  const outcome = outcomeOf(media, facts, history.now, maxBytes);
+  return "plan" in outcome && !outcome.plan;
 }
 
 const mp4 = (name: string) => `${name.replace(/\.[^.]*$/, "")}.mp4`;
@@ -131,11 +140,11 @@ async function finishEach(items: PhotoItem[], how: Finishing, onFailed: (err: No
       files.push(await finishItem(item, { ...how, onPart: (part) => onPart((from + weight * part) / all) }));
     } catch (err) {
       if (signal.aborted) throw new NotFinished(null, err);
-      if (err instanceof NotFinished) onFailed(err);
-      else {
-        console.error("[photoEditor] a file could not be finished:", err);
-        onFailed(new NotFinished(videoFailure(err) === "storage" ? "shotNoRoom" : item.isVideo ? "videoFailed" : "photoFailed", err));
-      }
+      const isSaid = err instanceof NotFinished;
+      if (!isSaid) console.error("[photoEditor] a file could not be finished:", err);
+      const failed = isSaid ? err : new NotFinished(videoFailure(err) === "storage" ? "shotNoRoom" : item.isVideo ? "videoFailed" : "photoFailed", err);
+      failed.itemId = item.id;
+      onFailed(failed);
     }
     before += weight;
     onPart(before / all);
@@ -145,7 +154,16 @@ async function finishEach(items: PhotoItem[], how: Finishing, onFailed: (err: No
 }
 
 /** All of them, or NotFinished: the editor keeps what it has until every one is ready. */
-export const finishItems = (items: PhotoItem[], how: Finishing) => finishEach(items, how, (err) => { throw err; });
+export async function finishItems(items: PhotoItem[], how: Finishing): Promise<File[]> {
+  const stop = (err: NotFinished) => { throw err; };
+  // Each video is looked at before the first is made, which takes long.
+  const known: PhotoItem[] = [];
+  for (const item of items) known.push(item.isVideo && !how.signal.aborted ? await opened(item) : item);
+  if (how.signal.aborted) stop(new NotFinished(null));
+  const tooLong = known.find((item) => isTooLong(item, how.maxBytes));
+  if (tooLong) stop(Object.assign(new NotFinished("videoTooLong"), { itemId: tooLong.id }));
+  return finishEach(known, how, stop);
+}
 
 /**
  * For places without the editor: what everyone can open, within the limit and without the place it was taken at. One that

@@ -121,7 +121,8 @@ export const usePhotoSessionStore = create<PhotoSessionState>((set, get) => ({
     for (const [sticker, made] of session.frames) (newer.frames.has(sticker) ? twice : newer.frames).set(sticker, made);
     discardFrames(twice);
     for (const [id, picture] of session.stickers) if (!newer.stickers.has(id)) newer.stickers.set(id, picture);
-    get().change(key, ({ items }) => ({ items: [...session.items, ...items] }));
+    // Numbers are given in the order they came.
+    get().change(key, ({ items }) => ({ items: [...session.items, ...items].sort((a, b) => a.id - b.id) }));
   },
 }));
 

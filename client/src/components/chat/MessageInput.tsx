@@ -9,7 +9,7 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
-import { forgetText, onReturned, useComposerSendStore, type ComposerSend, type Returned } from "../../stores/composerSendStore";
+import { forgetText, onReturned, placeFiles, placeText, useComposerSendStore, type ComposerSend, type Returned } from "../../stores/composerSendStore";
 import { usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -17,7 +17,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useRolesForServer } from "../../stores/roleStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
 import {
-  editMentions, isUndo, joinWritten, mentionsToTokens, NOTHING_WRITTEN, type MentionText, type TextEdit,
+  editMentions, isUndo, mentionsToTokens, NOTHING_WRITTEN, type MentionText, type TextEdit,
 } from "../../utils/mentions";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "../../utils/constants";
 import {
@@ -169,7 +169,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
-  const { files, fit, handOver, takeBack, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
+  const { files, fit, handOver, rearrange, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
     useComposerFiles(identity, () => { closePanel(); setShowAttachSheet(false); });
 
   useEffect(() => {
@@ -234,12 +234,13 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     setCommandQuery(null);
   }
 
-  /** Before what was written since. */
-  function refill({ written, files: returned, reply }: Returned) {
-    if (written.text) write(joinWritten(written, readNow()));
+  /** In the order it was sent, and before what was written since. */
+  function refill(back: Returned) {
+    const { written, files: returned, reply } = back;
+    if (written.text) write(placeText(identity, back, readNow()));
     if (reply && draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, reply: d.reply ?? reply }));
     else if (reply && !replyingTo) setReplyingTo(reply);
-    if (returned.length) takeBack(returned);
+    if (returned.length) rearrange((now) => placeFiles(identity, back, now));
   }
   const takeReturned = useEffectEvent(refill);
   useEffect(() => onReturned(identity, (back) => takeReturned(back)), [identity]);
@@ -277,7 +278,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
     }
 
     if (commandResult?.ok && !("content" in commandResult)) {
-      const held = { written: readWritten(), files: [], reply: replyingTo };
+      const held = { id: -1, written: readWritten(), files: [], reply: replyingTo };
       emptyField();
       if (!await executeCommandAction(commandResult)) refill(held);
       else if (commandResult.action !== "search") focusField();
@@ -578,7 +579,7 @@ function Composer({ openSearch, identity, draftId }: MessageInputProps & { ident
           onChange={handleFileSelect}
         />
         {/* accept is a hint to the OS picker, never a security boundary — the MIME whitelist
-            and the size limit are enforced server-side and by validateFiles. */}
+            and the size limit are enforced server-side, the size here too (useComposerFiles). */}
         <input
           ref={mediaInputRef}
           type="file"

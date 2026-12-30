@@ -15,7 +15,6 @@ import VoiceWaveform from "./VoiceWaveform";
 
 type VoiceRecordButtonProps = {
   onRecorded: (file: File) => void;
-  disabled?: boolean;
   phone?: boolean;
 };
 
@@ -52,7 +51,7 @@ function paintDrag(node: HTMLDivElement | null, left: number, up: number) {
   node.style.setProperty("--rec-lift", String(lift));
 }
 
-function VoiceRecordButton({ onRecorded, disabled, phone = false }: VoiceRecordButtonProps) {
+function VoiceRecordButton({ onRecorded, phone = false }: VoiceRecordButtonProps) {
   const { t } = useTranslation("chat");
   const { state, elapsedMs, levels, start, stop, cancel } = useVoiceRecorder();
   const [starting, setStarting] = useState(false);
@@ -157,7 +156,7 @@ function VoiceRecordButton({ onRecorded, disabled, phone = false }: VoiceRecordB
 
   const onPointerDown = useCallback(
     async (e: React.PointerEvent) => {
-      if (disabled || recording || busyRef.current) return;
+      if (recording || busyRef.current) return;
       e.preventDefault();
       busyRef.current = true;
       if (phone) setStarting(true);
@@ -229,7 +228,7 @@ function VoiceRecordButton({ onRecorded, disabled, phone = false }: VoiceRecordB
         void finishStage();
       }
     },
-    [disabled, recording, start, reset, finishStage, detachHold, release, abandon, phone]
+    [recording, start, reset, finishStage, detachHold, release, abandon, phone]
   );
 
   return (
@@ -238,7 +237,6 @@ function VoiceRecordButton({ onRecorded, disabled, phone = false }: VoiceRecordB
         type="button"
         className="input-action-btn voice-rec-btn"
         title={t("voiceMessageHold")}
-        disabled={disabled}
         onPointerDown={onPointerDown}
       >
         {!phone && <MicrophoneIcon />}

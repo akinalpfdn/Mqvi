@@ -23,6 +23,8 @@ export function groupThread(target: GroupTarget, owner: string) {
   const index = useGroupDMStore.getState;
   const entry = () => index().entries.find((g) => joined(g) && g.id === id && g.membership_id === membership_id);
   const active = () => !!entry();
+  /** The list is emptied and read again with every reconnect: until then the server alone knows. */
+  const isOut = () => !index().supported || (index().synced && !active());
   let mounted = false;
   let current: AbortController | undefined;
   let dirty: GroupChange | undefined;
@@ -167,13 +169,13 @@ export function groupThread(target: GroupTarget, owner: string) {
    * is closed. The nonce is the message's own (composerSendStore): the answer to an earlier try may only have been lost.
    */
   async function post(text: string, files: File[], reply?: string, upload?: UploadOptions, nonce = randomId(), sticker?: string) {
-    if (!active()) return undefined;
+    if (isOut()) return undefined;
     const result = await sendGroupMessage(target, nonce, text, reply, files, upload, sticker);
     if (!result.success) {
-      if (active() && [403, 404].includes(result.httpStatus ?? 0)) index().invalidate();
+      if (!isOut() && [403, 404].includes(result.httpStatus ?? 0)) index().invalidate();
       return result;
     }
-    if (active()) index().changed(id, "append");
+    if (!isOut()) index().changed(id, "append");
     return result;
   }
 
@@ -188,12 +190,12 @@ export function groupThread(target: GroupTarget, owner: string) {
   }
 
   async function modify(message: string, action: GroupAction) {
-    if (!mounted || !active()) return false;
+    if (!mounted || isOut()) return false;
     const result = await updateGroupMessage(target, message, action);
-    if (active() && (result.httpStatus === 403 || (action.kind === "receipt" && result.httpStatus === 404))) {
+    if (!isOut() && (result.httpStatus === 403 || (action.kind === "receipt" && result.httpStatus === 404))) {
       index().invalidate();
     }
-    if (result.success && active() && action.kind !== "receipt") index().changed(id);
+    if (result.success && !isOut() && action.kind !== "receipt") index().changed(id);
     return result.success;
   }
 

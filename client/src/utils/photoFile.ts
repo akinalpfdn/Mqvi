@@ -166,12 +166,17 @@ export async function finishPhoto(file: File, size: Size, edit: Edit, maxBytes: 
     let scale = Math.min(1, Math.sqrt(MOST_CANVAS_PIXELS / (crop.width * crop.height)));
     for (let round = 0; round < 6; round++, scale *= SMALLER) {
       const canvas = paintFinished(source, size, edit, scale);
-      for (const quality of QUALITIES) {
-        const blob = await encodeCanvas(canvas, { alpha, quality });
-        if (!blob) return null;
-        if (blob.size <= maxBytes) return new File([blob], renamed(file.name, blob.type), { type: blob.type });
-        // Nothing to gain: a PNG knows no quality.
-        if (blob.type === "image/png") break;
+      try {
+        for (const quality of QUALITIES) {
+          const blob = await encodeCanvas(canvas, { alpha, quality });
+          if (!blob) return null;
+          if (blob.size <= maxBytes) return new File([blob], renamed(file.name, blob.type), { type: blob.type });
+          // Nothing to gain: a PNG knows no quality.
+          if (blob.type === "image/png") break;
+        }
+      } finally {
+        // Its pixels go now, not whenever the page cleans up: the next photo needs as many.
+        canvas.width = canvas.height = 0;
       }
     }
     return null;

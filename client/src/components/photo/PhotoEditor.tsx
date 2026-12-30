@@ -24,7 +24,7 @@ import PhotoTop, { type PhotoTool } from "./PhotoTop";
 import StampDrawer from "./StampDrawer";
 import TextTool, { type Written } from "./TextTool";
 import { useBoxSize } from "./useBoxSize";
-import { finishItems, NotFinished, outcomeOf } from "./finishItems";
+import { finishItems, isTooLong as isItemTooLong, NotFinished, outcomeOf } from "./finishItems";
 import StageVideo from "./StageVideo";
 import TrimBar from "./TrimBar";
 import BusyScreen from "./BusyScreen";
@@ -197,7 +197,11 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
   async function send() {
     if (isSending) return;
     setIsPlaying(false);
-    if (isTooLong) return addToast("error", t("videoTooLong"));
+    const tooLong = items.find((item) => isItemTooLong(item, maxBytes));
+    if (tooLong) {
+      photos.select(tooLong.id);
+      return addToast("error", t("videoTooLong"));
+    }
     // This screen may be gone before they are done.
     const { change } = usePhotoSessionStore.getState();
     const frames = usePhotoSessionStore.getState().sessions[sessionKey]?.frames;
@@ -213,8 +217,11 @@ export default function PhotoEditor({ sessionKey, maxFiles, maxBytes, caption, h
     } catch (err) {
       change(sessionKey, () => ({ part: null, stopper: null }));
       message.giveBack();
-      const says = err instanceof NotFinished ? err.says : "photoFailed";
-      if (says) addToast("error", t(says));
+      const { says, itemId } = err instanceof NotFinished ? err : { says: "photoFailed" };
+      if (!says) return;
+      addToast("error", t(says));
+      // With several it does not say which.
+      if (itemId !== undefined) change(sessionKey, () => ({ currentId: itemId }));
     }
   }
 
