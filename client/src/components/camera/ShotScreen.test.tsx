@@ -26,6 +26,7 @@ import { useConfirmStore } from "../../stores/confirmStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useShotCameraStore, type ShotResult } from "../../stores/shotCameraStore";
 import { useToastStore } from "../../stores/toastStore";
+import { useUIStore } from "../../stores/uiStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { handleBack } from "../../utils/backStack";
 import ShotScreenHost from "./ShotScreen";
@@ -300,6 +301,19 @@ describe("the picture", () => {
     fireEvent.touchStart(picture, { touches: [{ clientX: 40, clientY: 50 }] });
     fireEvent.touchEnd(picture, { touches: [] });
     expect(plugin.focus).toHaveBeenCalledWith({ x: 40, y: 50 });
+  });
+
+  it("should keep the icons upright on a phone held sideways, and leave a tablet's page to turn itself", async () => {
+    await open();
+    const turned = () => screen.getByRole("dialog").style.getPropertyValue("--shot-tilt");
+    useUIStore.setState({ singleConversation: true });
+    // Held clockwise, an icon goes against the clock.
+    await say("shotTilt", { degrees: 90 });
+    expect(turned()).toBe("-90deg");
+    await say("shotTilt", { degrees: 270 });
+    expect(turned()).toBe("90deg");
+    act(() => useUIStore.setState({ singleConversation: false }));
+    expect(turned()).toBe("0deg");
   });
 
   it("should go through the flash and turn the camera", async () => {

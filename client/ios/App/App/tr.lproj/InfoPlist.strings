@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "Görüntülü aramalar ve çektiğin fotoğraf ile videolar için kamera erişimi gerekiyor.";
+"NSMicrophoneUsageDescription" = "Aramalar, sesli mesajlar ve videolarının sesi için mikrofon erişimi gerekiyor.";

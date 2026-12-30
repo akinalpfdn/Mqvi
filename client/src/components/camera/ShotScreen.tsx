@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useBackHandler } from "../../hooks/useBackHandler";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useShotCameraStore, type ShotRequest } from "../../stores/shotCameraStore";
+import { useUIStore } from "../../stores/uiStore";
 import { BackPriority } from "../../utils/backStack";
 import ShotStrip from "./ShotStrip";
 import ShotTrouble from "./ShotTrouble";
@@ -20,12 +21,16 @@ const ZOOM_SHOWN_MS = 2500;
 const TAP_SLOP = 10;
 
 const time = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+/** Turns an icon against the phone, the short way round. */
+const upright = (tilt: number) => (tilt > 180 ? 360 - tilt : -tilt);
 const distance = (a: React.Touch, b: React.Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
 function ShotScreen({ request }: { request: ShotRequest }) {
   const { t } = useTranslation("chat");
   const confirm = useConfirm();
   const finish = useShotCameraStore((s) => s.finish);
+  // A phone's page stays upright; a tablet's turns by itself.
+  const isPhone = useUIStore((s) => s.singleConversation);
   const [picture, setPicture] = useState<HTMLDivElement | null>(null);
   const shot = useShotCamera(request, picture);
   const { lens, trouble, zoom, recordedMs, taken } = shot;
@@ -92,7 +97,7 @@ function ShotScreen({ request }: { request: ShotRequest }) {
 
   return createPortal(
     <section className="shot-screen" role="dialog" aria-modal="true" aria-label={t("attachCamera")} data-ready={!!lens}
-      style={{ "--shot-tilt": `${shot.tilt > 180 ? shot.tilt - 360 : shot.tilt}deg` } as React.CSSProperties}>
+      style={{ "--shot-tilt": `${isPhone ? upright(shot.tilt) : 0}deg` } as React.CSSProperties}>
       <div className="shot-picture" ref={setPicture} onTouchStart={handleTouchStart} onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd} onTouchCancel={() => { pinch.current = null; tap.current = null; }}>
         {point && <span key={point.key} className="shot-focus" style={{ left: point.x, top: point.y }} onAnimationEnd={() => setPoint(null)} />}

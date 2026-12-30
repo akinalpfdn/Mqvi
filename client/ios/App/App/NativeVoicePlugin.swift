@@ -76,6 +76,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         }
         return controller
     }()
+    /// The photo screen borrows the camera, and records sound only while nobody else has the microphone.
+    @MainActor var photoScreenCall: ShotCameraCall { cameras }
+    @MainActor var hasCall: Bool { room != nil || direct.owner != nil || direct.pending != nil || CallManager.shared.directId != nil }
     private var room: Room? {
         didSet {
             guard let oldValue, oldValue !== room else { return }
@@ -1174,7 +1177,9 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
         Task { @MainActor [weak self] in
             guard let self, room === self.room else { return }
             let camera = self.cameras.state
-            let video = (camera["cameras"] as? [String])?.contains(camera["localId"] as? String ?? "") == true
+            // Lent to the photo screen it still belongs on the air.
+            let video = camera["paused"] as? Bool == true ||
+                (camera["cameras"] as? [String])?.contains(camera["localId"] as? String ?? "") == true
             self.room = nil
             self.detachRoomMedia()
             if let owner = self.direct.owner {
@@ -1523,7 +1528,7 @@ extension NativeVoicePlugin {
     @MainActor func groupRoomChanged(_ owner: DirectOwner, roomName: String, check: CallTransport.RoomCheck) async {
         guard groupRoom(owner) == roomName, let old = room, let current = direct.owner else { return }
         if check == .ended { return await finishDirect(owner.id, reason: Self.movedReason, report: false, moved: true) }
-        let video = old.localParticipant.isCameraEnabled()
+        let video = cameras.isSending
         let front = cameras.state["front"] as? Bool ?? true
         let generation = direct.generation
         room = nil
@@ -1562,7 +1567,7 @@ extension NativeVoicePlugin {
                 "groupId": owner.groupId ?? "",
                 "state": room.connectionState == .connected ? "connected" : "reconnecting",
                 "micEnabled": self.mic.wanted, "deafened": self.isDeafened, "volume": 100,
-                "videoEnabled": self.direct.pendingVideo || room.localParticipant.isCameraEnabled(),
+                "videoEnabled": self.direct.pendingVideo || self.cameras.isSending,
                 "facing": self.cameras.state["front"] as? Bool == false ? "back" : "front",
                 "remoteVideo": room.remoteParticipants.values.contains { $0.isCameraEnabled() },
                 "inCallKit": CallManager.shared.holds(callId: owner.id)
