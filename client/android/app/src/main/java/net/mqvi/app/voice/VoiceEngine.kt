@@ -266,6 +266,9 @@ internal class VoiceEngine(
         return enabled
     }
 
+    /** The permission came during the call. */
+    fun microphoneAllowed() = mic.refresh()
+
     /** Deafened, no microphone is received; screen-share audio follows the gains. */
     fun setDeafened(deafened: Boolean) {
         isDeafened = deafened
@@ -524,7 +527,8 @@ internal class VoiceEngine(
     }
 
     private fun micTarget(target: Room) = object : SerialMic.Target {
-        override val mayPublish get() = mayPublishMic(target.localParticipant.permissions)
+        // Without the phone's permission the user's own switch is kept, and applied once it is there.
+        override val mayPublish get() = MicAccess.isGranted(appContext) && mayPublishMic(target.localParticipant.permissions)
         override val isEnabled get() = target.localParticipant.isMicrophoneEnabled
         override suspend fun setEnabled(enabled: Boolean) {
             target.localParticipant.setMicrophoneEnabled(enabled)

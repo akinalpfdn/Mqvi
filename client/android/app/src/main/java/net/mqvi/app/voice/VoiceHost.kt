@@ -149,6 +149,28 @@ internal class VoiceHost private constructor(private val app: Context) : VoiceEn
     var startingCamera = false
         private set
 
+    /** The call for which the user was asked about the microphone: once for each, wherever it is answered. */
+    var micAskedFor: String? = null
+        private set
+
+    /** The call for which that question had the camera with it. */
+    private var cameraAskedFor: String? = null
+
+    fun noteAsked(callId: String, withCamera: Boolean) {
+        micAskedFor = callId
+        cameraAskedFor = callId.takeIf { withCamera }
+    }
+
+    /** A video call starts with the camera on, but not over a refusal the user gave a moment ago. */
+    val isCameraRefused get() = owner != null && owner?.callId == cameraAskedFor
+
+    /** The permission may have come, from the question or the settings: the running call takes the microphone now. */
+    fun microphoneChanged() {
+        if (!MicAccess.isGranted(app)) return
+        engine.microphoneAllowed()
+        VoiceCallService.refresh()
+    }
+
     fun ring(ring: RingAction, name: String, video: Boolean, deadline: Long) {
         if (ongoingId != null) return
         calls?.ring(DirectCalls.Call(ring.id, false, video, name, ring.redial), deadline - SystemClock.elapsedRealtime(),

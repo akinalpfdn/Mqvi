@@ -41,10 +41,8 @@ public class VoiceCallService extends Service {
     private static volatile Runnable pendingStop;
     private int lastStartId;
     private VoiceHost host;
-    private String shownId;
     private String systemId;
-    private boolean showingCamera;
-    private String delegatedId;
+    private final CallServiceType type = new CallServiceType();
 
     private void trace(String step) {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
@@ -104,18 +102,11 @@ public class VoiceCallService extends Service {
             if (result != null) result.send(Activity.RESULT_CANCELED, null);
             stopSelf(startId);
         } else if (system != null) {
-            if (system.equals(systemId)) {
-                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    host.answerFromSystem(system);
-                } else {
-                    host.end(system);
-                }
-            }
+            if (system.equals(systemId)) host.answerFromSystem(system);
             if (host.getOngoingId() == null && !host.getEngine().getHasRoom()) stopSelf(startId);
         } else if (answer) {
             RingAction ring = RingAction.Companion.read(this, intent);
             if (ring != null && host.getOngoingId() == null &&
-                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                 P2PCallPlugin.Companion.takeNotification(this, ring.getId())) {
                 host.answer(ring, video, approved -> {
                     if (result != null) result.send(approved ? Activity.RESULT_OK : Activity.RESULT_CANCELED, null);
@@ -147,30 +138,25 @@ public class VoiceCallService extends Service {
 
     private boolean update(boolean force) {
         String id = host.getOngoingId();
+        boolean microphone = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         RoomCameras.State state = host.getEngine().getCameras().getState();
         boolean camera = host.getStartingCamera() ||
             (state != null && state.getCameras().contains(state.getLocalId()));
-        if (!force && camera == showingCamera && java.util.Objects.equals(id, shownId)) return true;
+        boolean telecom = id != null && id.equals(systemId);
+        int wanted = type.wanted(id, telecom, MainActivity.isAppForeground, microphone, camera);
+        if (!force && type.holds(id, wanted)) return true;
         Notification notification = buildNotification(id);
         try {
+            int used = wanted;
             if (Build.VERSION.SDK_INT >= 30) {
-                boolean telecom = id != null && id.equals(systemId);
-                int type = telecom ? ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL : 0;
-                if (!telecom || !id.equals(delegatedId) || MainActivity.isAppForeground) {
-                    type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-                }
-                if (camera) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-                boolean allowDelegation = telecom && Build.VERSION.SDK_INT >= 34 &&
-                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-                int used = promote(type, allowDelegation, requested ->
+                boolean allowDelegation = telecom && Build.VERSION.SDK_INT >= 34 && microphone;
+                used = promote(wanted, allowDelegation, requested ->
                     startForeground(NOTIFICATION_ID, notification, requested));
-                if (used != type) trace("microphone service denied, phoneCall started");
-                delegatedId = (used & ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0 ? id : null;
+                if (used != wanted) trace("microphone service denied, phoneCall started");
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
-            shownId = id;
-            showingCamera = camera;
+            type.took(id, used);
             return true;
         } catch (SecurityException | IllegalStateException denied) {
             trace("foreground failed: " + denied.getClass().getSimpleName());

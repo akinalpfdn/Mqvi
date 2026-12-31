@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { useMicMissing } from "../../hooks/useActiveAudio";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { formatCallDuration } from "../../utils/formatCallDuration";
@@ -10,8 +11,10 @@ export function DirectCallStatus() {
   const media = useP2PCallStore((s) => s.mediaStatus);
   const seconds = useP2PCallStore((s) => s.callDuration);
   const system = useP2PCallStore((s) => s.systemMuted);
+  const isMissing = useMicMissing();
   if (ringing) return t("dialing");
   if (system) return t("systemMuted");
+  if (isMissing) return t("micNoAccess");
   if (media === "reconnecting") return t("voiceReconnecting");
   if (media === "connecting") return t("connectingToVoice");
   return <span className="ocb-time">{formatCallDuration(seconds)}</span>;

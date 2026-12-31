@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useAppFocusStore } from "../../stores/appFocusStore";
+import { asksForMicItself, useMicAccessStore } from "../../stores/micAccessStore";
 import { decideAndroidRing, silenceAndroidCallRing } from "../../native/callNotifications";
 import { getCapacitorPlatform } from "../../utils/constants";
 import Avatar from "../shared/Avatar";
@@ -78,6 +79,8 @@ function IncomingCallOverlay() {
   const declineCall = useP2PCallStore((s) => s.declineCall);
   const currentUserId = useAuthStore((s) => s.user?.id);
   const stopRingtoneRef = useRef<(() => void) | null>(null);
+  /** The call whose answer waits for the user's word on the microphone. */
+  const askingForRef = useRef<string | null>(null);
   const isIOS = getCapacitorPlatform() === "ios";
   // The call an iOS app stopped waiting on (see showsOwnIncomingScreen).
   const [waitedOutCallId, setWaitedOutCallId] = useState<string | null>(null);
@@ -101,6 +104,10 @@ function IncomingCallOverlay() {
 
   const receiverCallId = visible && currentUserId && incomingCall?.caller_id !== currentUserId
     ? incomingCallId : null;
+
+  useEffect(() => {
+    if (receiverCallId) void useMicAccessStore.getState().refresh();
+  }, [receiverCallId]);
 
   useEffect(() => {
     if (!receiverCallId) return;
@@ -148,10 +155,21 @@ function IncomingCallOverlay() {
   const callerName = incomingCall.caller_display_name ?? incomingCall.caller_username;
   const isVideo = incomingCall.call_type === "video";
 
-  function handleAccept() {
-    if (!incomingCallId || useP2PCallStore.getState().incomingCall?.id !== incomingCallId) return;
-    decideAndroidRing(incomingCallId, true);
-    acceptCall(incomingCallId);
+  function answer(callId: string) {
+    if (useP2PCallStore.getState().incomingCall?.id !== callId) return;
+    decideAndroidRing(callId, true);
+    acceptCall(callId);
+  }
+
+  // The caller keeps hearing the ring until the user decided about the microphone. Refused, it is answered all the same.
+  async function handleAccept() {
+    if (!incomingCallId || askingForRef.current === incomingCallId) return;
+    const { status, askForCall } = useMicAccessStore.getState();
+    if (!asksForMicItself() || status === "granted") return answer(incomingCallId);
+    askingForRef.current = incomingCallId;
+    await askForCall(incomingCallId, isVideo);
+    askingForRef.current = null;
+    answer(incomingCallId);
   }
 
   function handleDecline() {

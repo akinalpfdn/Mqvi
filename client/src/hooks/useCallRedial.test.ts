@@ -78,10 +78,10 @@ describe.each(["ios", "android"])("%s callback", (os) => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each(["microphone", "unavailable", "ringing", "channel", "self"])("does not dial for %s", async (why) => {
+  it.each(["unavailable", "ringing", "channel", "self"])("does not dial for %s", async (why) => {
     if (why === "ringing") useP2PCallStore.setState({ systemRingingCallId: "ring" });
     if (why === "channel") useVoiceStore.setState({ currentVoiceChannelId: "channel" });
-    takeRedial.mockResolvedValueOnce(why === "microphone" || why === "unavailable"
+    takeRedial.mockResolvedValueOnce(why === "unavailable"
       ? { status: why } : { ...ready, peer: why === "self" ? "me" : "other" });
     await act(async () => { renderHook(() => useCallRedial(true)); });
     expect(takeRedial).toHaveBeenCalled();

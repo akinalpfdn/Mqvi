@@ -223,7 +223,8 @@ interface NativeVoicePluginInterface {
   adoptableCall(opts: { server: string; instanceId: string }): Promise<import("../native/callRoom").AdoptableCall | { callId?: undefined }>;
   discardOrphanedCall(opts: { callId: string; instanceId?: string }): Promise<void>;
   getCameraState(): Promise<NativeCameraState | { generation?: undefined }>;
-  changeCamera(opts: { generation: number; enabled: boolean; flip?: boolean }): Promise<void>;
+  /** automatic: a video call starting with it on, which does not ask again for a camera just refused. */
+  changeCamera(opts: { generation: number; enabled: boolean; flip?: boolean; automatic?: boolean }): Promise<void>;
   setHiddenCameras(opts: { generation: number; userIds: string[] }): Promise<void>;
   setCameraLayout(opts: NativeScreenShareLayout): Promise<void>;
   hideCameras(): Promise<void>;

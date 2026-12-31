@@ -286,6 +286,8 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         isAppForeground = true;
+        // A call answered away from the screen, or before the permission, takes its microphone now.
+        VoiceCallService.refresh();
     }
 
     @Override

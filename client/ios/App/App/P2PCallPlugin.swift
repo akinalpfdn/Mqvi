@@ -30,7 +30,7 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
         CallManager.shared.listener = self
     }
 
-    // Use the same permission as a locked-screen PushKit answer without starting capture.
+    /// The question of a call or of the page, without starting capture. iOS asks once ever, and only on the screen.
     @objc func microphoneAccess(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let session = AVAudioSession.sharedInstance()
@@ -78,9 +78,6 @@ public class P2PCallPlugin: CAPPlugin, CAPBridgedPlugin, CallManagerListener {
             case nil: call.resolve([:])
             case .unavailable: call.resolve(["status": "unavailable"])
             case .dial(let peer, let video):
-                guard AVAudioSession.sharedInstance().recordPermission == .granted else {
-                    return call.resolve(["status": "microphone"])
-                }
                 call.resolve(["status": "ready", "peer": peer, "video": video])
             }
         }

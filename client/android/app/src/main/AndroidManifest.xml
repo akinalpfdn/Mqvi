@@ -105,8 +105,10 @@
             android:taskAffinity=""
             android:theme="@style/AppTheme.AnswerCall" />
 
+        <!-- Not rebuilt on a turn: Android's unlock and its question report back to this very window. -->
         <activity
             android:name=".voice.AnswerCallActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density|fontScale|fontWeightAdjustment|layoutDirection|colorMode"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

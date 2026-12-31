@@ -28,9 +28,11 @@ export type CallKitEndReason =
 export interface P2PCallPlugin {
   addListener(eventName: "redial", listener: () => void): Promise<PluginListenerHandle>;
   takeRedial(options: { account: string; server: string }): Promise<
-    { status?: "unavailable" | "microphone" } | { status: "ready"; peer: string; video: boolean }
+    { status?: "unavailable" } | { status: "ready"; peer: string; video: boolean }
   >;
-  microphoneAccess(options?: { request: boolean }): Promise<{ status: "granted" | "prompt" | "denied" }>;
+  /** Android: a question names its call and can ask for the camera too; `asked_for` is the call it was last asked for.
+   *  iOS asks once ever, for the microphone alone. */
+  microphoneAccess(options?: { request: boolean; call_id?: string; camera?: boolean }): Promise<{ status: "granted" | "prompt" | "denied"; asked_for?: string }>;
   openMicrophoneSettings(): Promise<void>;
   groupNames(options: { account: string; server: string; names: Record<string, string> }): Promise<void>;
   bindRing(options: { server?: string; registration?: string; account?: string }): Promise<void>;

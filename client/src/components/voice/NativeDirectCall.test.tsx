@@ -1,15 +1,18 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "../../i18n";
 import SystemCallStatus from "./SystemCallStatus";
 import MicControl from "./controls/MicControl";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import NativeDirectCall from "./NativeDirectCall";
 import NativeRoomCamera from "./NativeRoomCamera";
 import * as voiceApi from "../../api/voice";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
+import { useAppFocusStore } from "../../stores/appFocusStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useMicAccessStore } from "../../stores/micAccessStore";
 import { friendToUser } from "../../utils/friendUser";
 import { useVoiceStore } from "../../stores/voiceStore";
+import { useToggleActiveMute } from "../../hooks/useActiveAudio";
 import { useCameraEffectStore } from "../../stores/cameraEffectStore";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -29,6 +32,8 @@ const h = vi.hoisted(() => ({
   system: vi.fn(),
   snapshot: vi.fn(),
   effect: vi.fn(async () => ({ needsImages: false })),
+  access: vi.fn<(options?: object) => Promise<{ status: string; asked_for?: string }>>(),
+  settings: vi.fn(async () => {}),
   effectEvent: (() => {}) as (event: { kind: "failed" } | { kind: "slow"; averageMs: number }) => void,
 }));
 vi.mock("../../utils/constants", async (original) => ({
@@ -57,6 +62,7 @@ vi.mock("../../utils/nativePlugins", async (original) => ({
 }));
 vi.mock("../../native/callNotifications", async (original) => ({
   ...await original<typeof import("../../native/callNotifications")>(), dismissIncomingCallUI: h.system,
+  P2PCall: { microphoneAccess: h.access, openMicrophoneSettings: h.settings },
 }));
 vi.mock("../../native/callRoom", async (original) => ({
   ...await original<typeof import("../../native/callRoom")>(),
@@ -67,6 +73,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.ios = false;
   vi.restoreAllMocks();
+  h.access.mockResolvedValue({ status: "granted" });
+  useMicAccessStore.setState({ status: null });
+  useAppFocusStore.setState({ isForeground: true });
   useCameraEffectStore.setState({ effect: "none", isPickerOpen: false });
   useAuthStore.setState({ user: friendToUser({ id: "f", user_id: "me", username: "me", status: "accepted",
     display_name: null, avatar_url: null, user_status: "online", user_custom_status: null, created_at: "" }) });
@@ -137,7 +146,7 @@ it("joins with the end capability and publishes only an explicitly requested cam
     accountId: "me", peerId: "peer", video: true,
   }));
   await waitFor(() => expect(h.camera).toHaveBeenCalled());
-  expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false });
+  expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false, automatic: true });
 });
 
 it("gives the native side the key a moved call came with, and none to a call that never moved", async () => {
@@ -243,17 +252,18 @@ it("adopts CallKit video with the existing microphone and starts the requested c
   }));
   expect(h.mic).not.toHaveBeenCalled();
   await waitFor(() => expect(h.camera).toHaveBeenCalled());
-  expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false });
+  expect(h.camera).toHaveBeenCalledExactlyOnceWith({ generation: 2, enabled: true, flip: false, automatic: true });
 });
 
-it("ignores a delayed microphone permission after the call ends", async () => {
-  let allow!: (value: boolean) => void;
-  h.mic.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve; }));
+it.each(["iOS", "Android"])("ignores a delayed microphone permission after the call ends on %s", async (platform) => {
+  h.ios = platform === "iOS";
+  let allow!: () => void;
+  h.access.mockImplementationOnce(() => new Promise((resolve) => { allow = () => resolve({ status: "granted" }); }));
   render(<NativeDirectCall connected={vi.fn()} dropped={vi.fn()} />);
-  await waitFor(() => expect(h.mic).toHaveBeenCalledOnce());
+  await waitFor(() => expect(h.access).toHaveBeenCalled());
   await act(async () => {
     useVoiceStore.setState({ voiceTarget: null });
-    allow(true);
+    allow();
   });
   expect(h.service).not.toHaveBeenCalled();
   expect(h.connect).not.toHaveBeenCalled();
@@ -339,4 +349,113 @@ it("does not turn the camera on after all when the background it waited for was 
   await act(async () => refuse(new Error("no room on the phone")));
   await waitFor(() => expect(h.camera).toHaveBeenLastCalledWith({ generation: 2, enabled: false, flip: false }));
   expect(h.camera).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
+});
+
+function MicButton({ onVoiceMute }: { onVoiceMute: () => void }) {
+  return <MicControl variant="room" onToggleMute={useToggleActiveMute(onVoiceMute)} />;
+}
+
+describe("without the microphone permission", () => {
+  const show = () => {
+    const connected = vi.fn();
+    render(<><NativeDirectCall connected={connected} dropped={vi.fn()} /><SystemCallStatus callId="dm" /></>);
+    return connected;
+  };
+
+  it("should go on with the call that was answered, say why nobody hears, and not ask again", async () => {
+    h.access.mockResolvedValue({ status: "prompt", asked_for: "dm" });
+    const connected = show();
+    await waitFor(() => expect(connected).toHaveBeenCalledOnce());
+    expect(useP2PCallStore.getState().activeCall?.id).toBe("dm");
+    expect(h.access.mock.calls.filter(([options]) => options)).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent("No one can hear you");
+  });
+
+  it("should ask from the muted microphone button too", async () => {
+    h.access.mockResolvedValue({ status: "prompt", asked_for: "dm" });
+    const mute = vi.fn();
+    render(<MicButton onVoiceMute={mute} />);
+    show();
+    const button = await screen.findByRole("button", { name: "No microphone access" });
+    h.access.mockResolvedValue({ status: "granted", asked_for: "dm" });
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mute" })).toBeEnabled());
+    expect(mute).not.toHaveBeenCalled();
+  });
+
+  it("should ask one question for a video call, before it turns the camera on", async () => {
+    useP2PCallStore.setState({ isVideoOn: true });
+    const order: string[] = [];
+    let decide = () => {};
+    h.access.mockImplementation(async (options) => {
+      if (!options) return { status: "prompt", asked_for: order.length ? "dm" : undefined };
+      order.push("ask");
+      await new Promise<void>((resolve) => { decide = resolve; });
+      order.push("decided");
+      return { status: "prompt", asked_for: "dm" };
+    });
+    h.camera.mockImplementation(async () => { order.push("camera"); });
+    h.snapshot.mockResolvedValue({ generation: 1, localId: "me", front: true, allowed: true, cameras: [] });
+    render(<><NativeDirectCall connected={vi.fn()} dropped={vi.fn()} /><NativeRoomCamera /></>);
+    await waitFor(() => expect(order).toEqual(["ask"]));
+    await act(async () => decide());
+    await waitFor(() => expect(order).toEqual(["ask", "decided", "camera"]));
+    expect(h.access).toHaveBeenCalledWith({ request: true, call_id: "dm", camera: true });
+    expect(h.camera).toHaveBeenCalledWith({ generation: 1, enabled: true, flip: false, automatic: true });
+  });
+
+  it("should ask on the call screen, and let the notice go once it is allowed", async () => {
+    h.access.mockResolvedValue({ status: "prompt", asked_for: "dm" });
+    show();
+    h.access.mockImplementation(async (options) => ({ status: options ? "granted" : "prompt", asked_for: "dm" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  it("should lead to the settings when Android asks no more", async () => {
+    h.access.mockResolvedValue({ status: "denied", asked_for: "dm" });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Open settings" }));
+    await waitFor(() => expect(h.settings).toHaveBeenCalledOnce());
+  });
+
+  it("should ask once when a call that a headset answered comes to the screen, not behind it", async () => {
+    useAppFocusStore.setState({ isForeground: false });
+    useP2PCallStore.setState({ _adopted: { callId: "dm", instanceId: "ring" } as never });
+    let asked: string | undefined;
+    h.access.mockImplementation(async (options) => { if (options) asked = "dm"; return { status: "prompt", asked_for: asked }; });
+    const connected = show();
+    await waitFor(() => expect(connected).toHaveBeenCalledOnce());
+    const questions = () => h.access.mock.calls.filter(([options]) => options).length;
+    expect(questions()).toBe(0);
+    await act(async () => useAppFocusStore.setState({ isForeground: true }));
+    await waitFor(() => expect(questions()).toBe(1));
+    await act(async () => useAppFocusStore.setState({ isForeground: false }));
+    await act(async () => useAppFocusStore.setState({ isForeground: true }));
+    expect(questions()).toBe(1);
+  });
+
+  it("should go on with an iPhone's call too, and say that the settings end it", async () => {
+    h.ios = true;
+    h.access.mockResolvedValue({ status: "denied" });
+    const connected = show();
+    await waitFor(() => expect(connected).toHaveBeenCalledOnce());
+    expect(useP2PCallStore.getState().activeCall?.id).toBe("dm");
+    expect(screen.getByRole("status")).toHaveTextContent("Allowing it in Settings ends this call");
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    await waitFor(() => expect(h.settings).toHaveBeenCalledOnce());
+  });
+
+  it("should ask on an iPhone when a call answered on the lock screen comes to the front", async () => {
+    h.ios = true;
+    useAppFocusStore.setState({ isForeground: false });
+    useP2PCallStore.setState({ _adopted: { callId: "dm", instanceId: "ios", inCallKit: true } });
+    h.access.mockImplementation(async (options) => ({ status: options ? "granted" : "prompt" }));
+    const connected = show();
+    await waitFor(() => expect(connected).toHaveBeenCalledOnce());
+    expect(h.access.mock.calls.filter(([options]) => options)).toEqual([]);
+    await act(async () => useAppFocusStore.setState({ isForeground: true }));
+    await waitFor(() => expect(h.access).toHaveBeenCalledWith(expect.objectContaining({ request: true, call_id: "dm" })));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });

@@ -3,8 +3,8 @@ import { handled, useCallAccess } from "../../hooks/useCallAccess";
 import "./FullScreenCalls.css";
 
 export default function AccessDialog({ dismiss }: { dismiss: () => void }) {
-  const { ios, prompt, status, open, t } = useCallAccess();
-  if (!status || status === "granted" || handled()) return null;
+  const { isAllowed, open, t } = useCallAccess();
+  if (isAllowed !== false || handled()) return null;
   return (
     <MobileBottomSheet expanded isOpen onClose={dismiss}>
       <section className="call-access" role="dialog" aria-modal="true"
@@ -22,15 +22,15 @@ export default function AccessDialog({ dismiss }: { dismiss: () => void }) {
             <path d="M14 4v6h6m-6 0 7-7M22 17v3a2 2 0 0 1-2.2 2A20 20 0 0 1 2 4.2 2 2 0 0 1 4 2h3a2 2 0 0 1 2 1.7l.7 2.8a2 2 0 0 1-.5 2.1L8 10a16 16 0 0 0 6 6l1.4-1.3a2 2 0 0 1 2.1-.5l2.8.8A2 2 0 0 1 22 17Z" />
           </g>
         </svg>
-        <h2 id="call-access-title">{t(ios ? "callMicTitle" : "fullScreenCallsTitle")}</h2>
-        <p id="call-access-description">{t(ios ? (prompt ? "callMicDescription" : "callMicDenied") : "fullScreenCallsDescription")}</p>
+        <h2 id="call-access-title">{t("fullScreenCallsTitle")}</h2>
+        <p id="call-access-description">{t("fullScreenCallsDescription")}</p>
         <div className="call-access-actions">
-          <button type="button" className="settings-btn" onClick={() => { if (!prompt) dismiss(); void open(); }}>
-            {t(ios ? (prompt ? "callMicContinue" : "callMicSettings") : "fullScreenCallsAllow")}
+          <button type="button" className="settings-btn" onClick={() => { dismiss(); void open(); }}>
+            {t("fullScreenCallsAllow")}
           </button>
-          {!prompt && <button type="button" className="call-access-later" onClick={dismiss}>
+          <button type="button" className="call-access-later" onClick={dismiss}>
             {t("fullScreenCallsLater")}
-          </button>}
+          </button>
         </div>
       </section>
     </MobileBottomSheet>
