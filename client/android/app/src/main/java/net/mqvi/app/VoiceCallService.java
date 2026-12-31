@@ -41,11 +41,8 @@ public class VoiceCallService extends Service {
     private static volatile Runnable pendingStop;
     private int lastStartId;
     private VoiceHost host;
-    private String shownId;
     private String systemId;
-    private boolean showingCamera;
-    private boolean showingMicrophone;
-    private String delegatedId;
+    private final CallServiceType type = new CallServiceType();
 
     private void trace(String step) {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
@@ -139,42 +136,27 @@ public class VoiceCallService extends Service {
         }
     }
 
-    /**
-     * Android refuses the microphone type to an app without its permission. The call goes on as a phone call then, which
-     * needs none: the user hears, and is heard once the permission is there. waitsForScreen: refused while locked before.
-     */
-    static int types(boolean telecom, boolean waitsForScreen, boolean microphone, boolean camera) {
-        int type = telecom || !microphone ? ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL : 0;
-        if (microphone && !waitsForScreen) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-        if (camera) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-        return type;
-    }
-
     private boolean update(boolean force) {
         String id = host.getOngoingId();
         boolean microphone = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         RoomCameras.State state = host.getEngine().getCameras().getState();
         boolean camera = host.getStartingCamera() ||
             (state != null && state.getCameras().contains(state.getLocalId()));
-        if (!force && camera == showingCamera && microphone == showingMicrophone &&
-            java.util.Objects.equals(id, shownId)) return true;
+        boolean telecom = id != null && id.equals(systemId);
+        int wanted = type.wanted(id, telecom, MainActivity.isAppForeground, microphone, camera);
+        if (!force && type.holds(id, wanted)) return true;
         Notification notification = buildNotification(id);
         try {
+            int used = wanted;
             if (Build.VERSION.SDK_INT >= 30) {
-                boolean telecom = id != null && id.equals(systemId);
-                boolean waitsForScreen = telecom && id.equals(delegatedId) && !MainActivity.isAppForeground;
-                int type = types(telecom, waitsForScreen, microphone, camera);
                 boolean allowDelegation = telecom && Build.VERSION.SDK_INT >= 34 && microphone;
-                int used = promote(type, allowDelegation, requested ->
+                used = promote(wanted, allowDelegation, requested ->
                     startForeground(NOTIFICATION_ID, notification, requested));
-                if (used != type) trace("microphone service denied, phoneCall started");
-                delegatedId = (used & ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0 ? id : null;
+                if (used != wanted) trace("microphone service denied, phoneCall started");
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
-            shownId = id;
-            showingCamera = camera;
-            showingMicrophone = microphone;
+            type.took(id, used);
             return true;
         } catch (SecurityException | IllegalStateException denied) {
             trace("foreground failed: " + denied.getClass().getSimpleName());

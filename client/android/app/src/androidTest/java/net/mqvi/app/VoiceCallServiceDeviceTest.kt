@@ -7,9 +7,11 @@ import android.content.pm.ServiceInfo
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import net.mqvi.app.voice.VoiceHost
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -55,6 +57,28 @@ class VoiceCallServiceDeviceTest {
             phone.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
             phone.runOnMainSync { VoiceCallService.refresh() }
             assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, typesWithin(5_000, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE))
+        }
+    }
+
+    /** A headset answered, and the question on the screen was allowed: Android reports that before the app is resumed. */
+    @Test
+    fun takesTheMicrophoneOfASystemCallThatWasAllowedItWhilePaused() {
+        assumeTrue(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+        val both = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        ActivityScenario.launch(MainActivity::class.java).use { app ->
+            val host = VoiceHost.get(context)
+            phone.runOnMainSync { host.claim(VoiceHost.Owner("test", "test", "https://example.invalid", false, null, null)) }
+            try {
+                ContextCompat.startForegroundService(context, Intent(service).putExtra(VoiceCallService.SYSTEM_ANSWER, "test"))
+                assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL, typesWithin(5_000, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL))
+                app.moveToState(Lifecycle.State.STARTED)
+                phone.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+                phone.runOnMainSync { host.microphoneChanged() }
+                app.moveToState(Lifecycle.State.RESUMED)
+                assertEquals(both, typesWithin(5_000, both))
+            } finally {
+                phone.runOnMainSync { host.claim(null) }
+            }
         }
     }
 }

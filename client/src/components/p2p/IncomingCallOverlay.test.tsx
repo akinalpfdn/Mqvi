@@ -157,6 +157,16 @@ describe("answering without the microphone permission", () => {
     }
   });
 
+  it("should not ask for a call that ended while another question was open", async () => {
+    await press();
+    act(() => useP2PCallStore.setState({ incomingCall: { ...call, id: "next" } }));
+    await act(async () => { fireEvent.click(document.querySelector(".ico-btn-accept")!); });
+    act(() => useP2PCallStore.setState({ incomingCall: null }));
+    await decide("prompt");
+    expect(access.mock.calls.filter(([options]) => options)).toHaveLength(1);
+    expect(accept).not.toHaveBeenCalled();
+  });
+
   it("should ask once, however often it is pressed", async () => {
     await press();
     await act(async () => { fireEvent.click(document.querySelector(".ico-btn-accept")!); });

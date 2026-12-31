@@ -6,8 +6,15 @@
 import { create } from "zustand";
 import { P2PCall } from "../native/callNotifications";
 import { getCapacitorPlatform } from "../utils/constants";
+import { useP2PCallStore } from "./p2pCallStore";
 
 export type MicStatus = "granted" | "prompt" | "denied";
+
+/** A question can wait behind another one, and its call be over by then. */
+function isCallHere(callId: string): boolean {
+  const { incomingCall, activeCall } = useP2PCallStore.getState();
+  return incomingCall?.id === callId || activeCall?.id === callId;
+}
 
 type MicAccessState = {
   /** Null until it was read. `denied`: only the phone's settings help. */
@@ -47,7 +54,7 @@ export const useMicAccessStore = create<MicAccessState>((set, get) => {
       if (get().status === "granted") return Promise.resolve();
       return inTurn(async () => {
         const { status, asked_for: askedFor } = await read();
-        if (status === "prompt" && askedFor !== callId) await read({ request: true, call_id: callId, camera: withCamera });
+        if (status === "prompt" && askedFor !== callId && isCallHere(callId)) await read({ request: true, call_id: callId, camera: withCamera });
       });
     },
     allow: () => inTurn(async () => {

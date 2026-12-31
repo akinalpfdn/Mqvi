@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -47,11 +48,14 @@ class AnswerCallActivity : ComponentActivity() {
     companion object {
         const val EXTRA_RESULT = "net.mqvi.app.ANSWER_RESULT"
 
-        /** What comes next. [mic]: allowed. [asked]: here, for this call. [canUnlock]: Android lets an app ask for that. */
-        internal fun nextStep(started: Boolean, mic: Boolean, asked: Boolean, ringing: Boolean, locked: Boolean, canUnlock: Boolean) = when {
-            started || (mic && !asked) -> Step.ANSWER
-            // Ended or answered elsewhere while the question was open.
-            asked -> if (ringing) Step.ANSWER else Step.LEAVE
+        /** What comes next. [asked]: here, for this call. [canUnlock]: Android lets an app ask for that. */
+        internal fun nextStep(started: Boolean, mic: MicAccess.Status, asked: Boolean, ringing: Boolean, locked: Boolean,
+                              canUnlock: Boolean) = when {
+            started || (mic == MicAccess.Status.GRANTED && !asked) -> Step.ANSWER
+            // Ended or answered elsewhere during the unlock or the question.
+            !ringing -> Step.LEAVE
+            // Refused for good, Android shows no question: nothing to unlock the phone for.
+            asked || mic == MicAccess.Status.DENIED -> Step.ANSWER
             locked -> if (canUnlock) Step.UNLOCK else Step.ANSWER
             else -> Step.ASK
         }
@@ -86,11 +90,14 @@ class AnswerCallActivity : ComponentActivity() {
         super.onResume()
         if (isFinishing || attempt.asking) return
         val id = intent.data?.schemeSpecificPart ?: return finish()
-        val step = nextStep(attempt.started, isAllowed(Manifest.permission.RECORD_AUDIO), attempt.asked,
-            P2PCallPlugin.rings(this).current.value == id, getSystemService(KeyguardManager::class.java).isKeyguardLocked,
-            Build.VERSION.SDK_INT >= 26)
-        when (step) {
-            Step.UNLOCK -> unlock { ask(id) }
+        proceed(id, getSystemService(KeyguardManager::class.java).isKeyguardLocked)
+    }
+
+    private fun proceed(id: String, locked: Boolean) {
+        val rings = P2PCallPlugin.rings(this)
+        val isRinging = rings.current.value == id && rings.isRinging(SystemClock.elapsedRealtime())
+        when (nextStep(attempt.started, MicAccess.of(this), attempt.asked, isRinging, locked, Build.VERSION.SDK_INT >= 26)) {
+            Step.UNLOCK -> unlock { proceed(id, locked = false) }
             Step.ASK -> ask(id)
             Step.ANSWER -> answer(id)
             Step.LEAVE -> finish()
@@ -102,7 +109,10 @@ class AnswerCallActivity : ComponentActivity() {
     private fun unlock(then: () -> Unit) {
         attempt.asking = true
         getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() = then()
+            override fun onDismissSucceeded() {
+                attempt.asking = false
+                if (!isFinishing) then()
+            }
             override fun onDismissCancelled() = finish()
             override fun onDismissError() = finish()
         })

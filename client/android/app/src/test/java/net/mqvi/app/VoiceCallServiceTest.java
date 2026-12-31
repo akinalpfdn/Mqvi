@@ -14,20 +14,6 @@ import org.junit.Test;
 public class VoiceCallServiceTest {
     private static final int BOTH = FOREGROUND_SERVICE_TYPE_PHONE_CALL | FOREGROUND_SERVICE_TYPE_MICROPHONE;
 
-    @Test public void withoutTheMicrophoneThePhoneCallAloneKeepsTheService() {
-        // telecom, away from the screen after a denial, microphone, camera
-        assertEquals(FOREGROUND_SERVICE_TYPE_PHONE_CALL, VoiceCallService.types(false, false, false, false));
-        assertEquals(FOREGROUND_SERVICE_TYPE_PHONE_CALL, VoiceCallService.types(true, false, false, false));
-        assertEquals(FOREGROUND_SERVICE_TYPE_PHONE_CALL | FOREGROUND_SERVICE_TYPE_CAMERA, VoiceCallService.types(false, false, false, true));
-    }
-
-    @Test public void withTheMicrophoneNothingChanges() {
-        assertEquals(FOREGROUND_SERVICE_TYPE_MICROPHONE, VoiceCallService.types(false, false, true, false));
-        assertEquals(BOTH, VoiceCallService.types(true, false, true, false));
-        assertEquals(FOREGROUND_SERVICE_TYPE_PHONE_CALL, VoiceCallService.types(true, true, true, false));
-        assertEquals(BOTH | FOREGROUND_SERVICE_TYPE_CAMERA, VoiceCallService.types(true, false, true, true));
-    }
-
     @Test public void lockedSystemAnswerCanUseTelecomAfterMicServiceDenial() {
         List<Integer> attempts = new ArrayList<>();
         int used = VoiceCallService.promote(BOTH, true, type -> {

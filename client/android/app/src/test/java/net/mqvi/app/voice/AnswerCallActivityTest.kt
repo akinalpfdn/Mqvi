@@ -5,19 +5,20 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import net.mqvi.app.voice.AnswerCallActivity.Step
+import net.mqvi.app.voice.MicAccess.Status
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnswerCallActivityTest {
-    private fun next(started: Boolean = false, mic: Boolean = false, asked: Boolean = false, ringing: Boolean = true,
+    private fun next(started: Boolean = false, mic: Status = Status.PROMPT, asked: Boolean = false, ringing: Boolean = true,
                      locked: Boolean = false, canUnlock: Boolean = true) =
         AnswerCallActivity.nextStep(started, mic, asked, ringing, locked, canUnlock)
 
     @Test
     fun answersAtOnceWithThePermissionLockedOrNot() {
-        for (locked in listOf(false, true)) assertEquals(Step.ANSWER, next(mic = true, locked = locked))
+        for (locked in listOf(false, true)) assertEquals(Step.ANSWER, next(mic = Status.GRANTED, locked = locked))
     }
 
     @Test
@@ -30,10 +31,21 @@ class AnswerCallActivityTest {
 
     @Test
     fun answersWhateverTheUserSaidButNotACallThatIsOver() {
-        for (mic in listOf(false, true)) {
+        for (mic in Status.entries) {
             assertEquals(Step.ANSWER, next(mic = mic, asked = true))
             assertEquals(Step.LEAVE, next(mic = mic, asked = true, ringing = false))
         }
+    }
+
+    @Test
+    fun answersWithoutAnUnlockWhenAndroidWouldNotAskAnyMore() {
+        for (locked in listOf(false, true)) assertEquals(Step.ANSWER, next(mic = Status.DENIED, locked = locked))
+    }
+
+    @Test
+    fun asksForNoCallThatEndedDuringTheUnlock() {
+        for (locked in listOf(false, true)) assertEquals(Step.LEAVE, next(ringing = false, locked = locked))
+        assertEquals(Step.LEAVE, next(mic = Status.DENIED, ringing = false))
     }
 
     @Test
