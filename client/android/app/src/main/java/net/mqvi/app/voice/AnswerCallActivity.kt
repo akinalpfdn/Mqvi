@@ -48,12 +48,15 @@ class AnswerCallActivity : ComponentActivity() {
     companion object {
         const val EXTRA_RESULT = "net.mqvi.app.ANSWER_RESULT"
 
-        /** What comes next. [asked]: here, for this call. [canUnlock]: Android lets an app ask for that. */
-        internal fun nextStep(started: Boolean, mic: MicAccess.Status, asked: Boolean, ringing: Boolean, locked: Boolean,
-                              canUnlock: Boolean) = when {
+        /**
+         * What comes next. [asked]: here, for this call. [ongoing]: a headset or a car has answered it on this phone.
+         * [canUnlock]: Android lets an app ask for that.
+         */
+        internal fun nextStep(started: Boolean, mic: MicAccess.Status, asked: Boolean, ringing: Boolean, ongoing: Boolean,
+                              locked: Boolean, canUnlock: Boolean) = when {
             started || (mic == MicAccess.Status.GRANTED && !asked) -> Step.ANSWER
-            // Ended or answered elsewhere during the unlock or the question.
-            !ringing -> Step.LEAVE
+            // Answered or over during the unlock or the question.
+            !ringing -> if (ongoing) Step.OPEN else Step.LEAVE
             // Refused for good, Android shows no question: nothing to unlock the phone for.
             asked || mic == MicAccess.Status.DENIED -> Step.ANSWER
             locked -> if (canUnlock) Step.UNLOCK else Step.ANSWER
@@ -61,7 +64,7 @@ class AnswerCallActivity : ComponentActivity() {
         }
     }
 
-    internal enum class Step { UNLOCK, ASK, ANSWER, LEAVE }
+    internal enum class Step { UNLOCK, ASK, ANSWER, OPEN, LEAVE }
 
     private val attempt by lazy { ViewModelProvider(this)[Attempt::class.java] }
     private var waiting: Job? = null
@@ -96,10 +99,17 @@ class AnswerCallActivity : ComponentActivity() {
     private fun proceed(id: String, locked: Boolean) {
         val rings = P2PCallPlugin.rings(this)
         val isRinging = rings.current.value == id && rings.isRinging(SystemClock.elapsedRealtime())
-        when (nextStep(attempt.started, MicAccess.of(this), attempt.asked, isRinging, locked, Build.VERSION.SDK_INT >= 26)) {
+        val host = VoiceHost.get(applicationContext)
+        when (nextStep(attempt.started, MicAccess.of(this), attempt.asked, isRinging, host.ongoingId == id, locked,
+            Build.VERSION.SDK_INT >= 26)) {
             Step.UNLOCK -> unlock { proceed(id, locked = false) }
             Step.ASK -> ask(id)
             Step.ANSWER -> answer(id)
+            Step.OPEN -> {
+                host.microphoneChanged()
+                openApp()
+                finish()
+            }
             Step.LEAVE -> finish()
         }
     }
@@ -130,14 +140,14 @@ class AnswerCallActivity : ComponentActivity() {
     private fun answer(id: String) {
         waiting = lifecycleScope.launch {
             val open = attempt.awaitCall(id, { VoiceHost.get(applicationContext).owner?.callId }, ::dispatch)
-            if (!isFinishing && open) {
-                // Never forward the one-use key or the incoming overlay flag to Capacitor.
-                startActivity(Intent(this@AnswerCallActivity, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
-            }
+            if (!isFinishing && open) openApp()
             finish()
         }
     }
+
+    /** Never forward the one-use key or the incoming overlay flag to Capacitor. */
+    private fun openApp() = startActivity(Intent(this, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
 
     override fun onPause() {
         // Leaving this window cancels navigation, not the service's answer.

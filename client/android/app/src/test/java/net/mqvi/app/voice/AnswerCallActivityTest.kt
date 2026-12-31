@@ -13,8 +13,8 @@ import org.junit.Test
 
 class AnswerCallActivityTest {
     private fun next(started: Boolean = false, mic: Status = Status.PROMPT, asked: Boolean = false, ringing: Boolean = true,
-                     locked: Boolean = false, canUnlock: Boolean = true) =
-        AnswerCallActivity.nextStep(started, mic, asked, ringing, locked, canUnlock)
+                     ongoing: Boolean = false, locked: Boolean = false, canUnlock: Boolean = true) =
+        AnswerCallActivity.nextStep(started, mic, asked, ringing, ongoing, locked, canUnlock)
 
     @Test
     fun answersAtOnceWithThePermissionLockedOrNot() {
@@ -46,6 +46,12 @@ class AnswerCallActivityTest {
     fun asksForNoCallThatEndedDuringTheUnlock() {
         for (locked in listOf(false, true)) assertEquals(Step.LEAVE, next(ringing = false, locked = locked))
         assertEquals(Step.LEAVE, next(mic = Status.DENIED, ringing = false))
+    }
+
+    @Test
+    fun opensTheCallThatAHeadsetAnsweredDuringTheUnlockOrTheQuestion() {
+        for (mic in Status.entries) assertEquals(Step.OPEN, next(mic = mic, asked = true, ringing = false, ongoing = true))
+        assertEquals(Step.OPEN, next(ringing = false, ongoing = true))
     }
 
     @Test
