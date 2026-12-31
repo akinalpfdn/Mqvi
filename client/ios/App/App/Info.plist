@@ -30,7 +30,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>mqvi needs camera access for video calls.</string>
+	<string>mqvi needs the camera for video calls and for the photos and videos you take.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INStartCallIntent</string>
@@ -38,7 +38,7 @@
 		<string>INStartVideoCallIntent</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>mqvi needs microphone access for voice calls and audio messages.</string>
+	<string>mqvi needs the microphone for calls, voice messages and the sound of your videos.</string>
 	<key>RTCAppGroupIdentifier</key>
 	<string>group.net.mqvi.app</string>
 	<key>RTCScreenSharingExtension</key>

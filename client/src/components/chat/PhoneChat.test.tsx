@@ -391,7 +391,7 @@ describe("phone conversation", () => {
     expect(artwork).toHaveAttribute("data-alternate", "true");
     expect(fireEvent.pointerDown(send)).toBe(false);
     await act(async () => { fireEvent.click(send); });
-    expect(sendMessage).toHaveBeenCalledWith("", [file], undefined, undefined);
+    expect(sendMessage).toHaveBeenCalledWith("", [file], undefined, undefined, expect.any(String));
     expect(screen.getByRole("button", { name: mic })).toBeEnabled();
     expect(artwork).toHaveAttribute("data-alternate", "false");
     expect(field).toHaveFocus();
@@ -490,7 +490,7 @@ describe("phone conversation", () => {
     expect(searchGifs).toHaveBeenCalledWith("wave", 24);
     await act(async () => finishTrending());
     await act(async () => { fireEvent.click(screen.getByAltText("wave")); });
-    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent");
+    expect(sendMessage).toHaveBeenCalledWith(gif.url, [], "parent", undefined, expect.any(String));
     expect(document.querySelector(".phone-picker-drawer")).toBeNull();
   });
 
@@ -749,7 +749,7 @@ describe("phone conversation", () => {
     expect(useMobileStore.getState().drafts).toEqual({});
   });
 
-  it("keeps failed drafts and only clears the sent prefix and original reply on late success", async () => {
+  it("gives a failed draft back, and leaves what is written and chosen while one goes out", async () => {
     let finish: (success: boolean) => void;
     const send = vi.fn().mockResolvedValueOnce(false)
       .mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; }));
@@ -761,7 +761,8 @@ describe("phone conversation", () => {
     expect(field).toHaveValue("sent");
     expect(screen.getByText("parent A")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Send"));
-    fireEvent.change(field, { target: { value: "sent next" } });
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "next" } });
     fireEvent.click(screen.getByText("Reply B"));
     await act(async () => finish(true));
     expect(field).toHaveValue("next");

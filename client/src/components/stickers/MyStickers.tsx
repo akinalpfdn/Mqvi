@@ -52,7 +52,7 @@ function MyStickers({ library, adding, onEdit, onAdd, onFind, onNewPack, onPack,
     <>
       <div className="sticker-actions">
         {canFindStickers() && <button type="button" className="sticker-action" onClick={onFind}><FindIcon />{t("stickerFind")}</button>}
-        <AddPictures disabled={stickers.length + adding >= limits.max_per_user} onAdd={onAdd} openMenu={openMenu} />
+        <AddPictures room={limits.max_per_user - stickers.length - adding} onAdd={onAdd} />
       </div>
       <h3 className="sticker-heading">{t("stickerPacks")}</h3>
       <div className="sticker-packs">

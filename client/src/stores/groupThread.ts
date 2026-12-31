@@ -23,11 +23,12 @@ export function groupThread(target: GroupTarget, owner: string) {
   const index = useGroupDMStore.getState;
   const entry = () => index().entries.find((g) => joined(g) && g.id === id && g.membership_id === membership_id);
   const active = () => !!entry();
+  /** The list is emptied and read again with every reconnect: until then the server alone knows. */
+  const isOut = () => !index().supported || (index().synced && !active());
   let mounted = false;
   let current: AbortController | undefined;
   let dirty: GroupChange | undefined;
   let queuedPage: ((result: OlderPageResult | PromiseLike<OlderPageResult>) => void) | undefined;
-  let last: { text: string; files: File[]; reply?: string; sticker?: string; nonce: string } | undefined;
 
   async function load(older = false, change: GroupChange = "full"): Promise<OlderPageResult> {
     if (!mounted || !active()) return "skipped";
@@ -163,41 +164,38 @@ export function groupThread(target: GroupTarget, owner: string) {
     };
   }
 
-  /** The server's answer; nothing when the thread is closed or no longer the user's. */
-  async function post(text: string, files: File[], reply?: string, upload?: UploadOptions, sticker?: string) {
-    if (!mounted || !active()) return undefined;
-    // The same send again keeps its nonce: the answer to the first may only have been lost.
-    if (!last || last.text !== text || last.reply !== reply || last.sticker !== sticker ||
-        last.files.length !== files.length || files.some((f, i) => f !== last?.files[i])) {
-      last = { text, files, reply, sticker, nonce: randomId() };
-    }
-    const result = await sendGroupMessage(target, last.nonce, text, reply, files, upload, sticker);
+  /**
+   * The server's answer; nothing when the user is no longer in the group. What was on its way goes out also after the thread
+   * is closed. The nonce is the message's own (composerSendStore): the answer to an earlier try may only have been lost.
+   */
+  async function post(text: string, files: File[], reply?: string, upload?: UploadOptions, nonce = randomId(), sticker?: string) {
+    if (isOut()) return undefined;
+    const result = await sendGroupMessage(target, nonce, text, reply, files, upload, sticker);
     if (!result.success) {
-      if (active() && [403, 404].includes(result.httpStatus ?? 0)) index().invalidate();
+      if (!isOut() && [403, 404].includes(result.httpStatus ?? 0)) index().invalidate();
       return result;
     }
-    last = undefined;
-    if (active()) index().changed(id, "append");
+    if (!isOut()) index().changed(id, "append");
     return result;
   }
 
-  async function send(text: string, files: File[] = [], reply?: string, upload?: UploadOptions) {
-    return !!(await post(text, files, reply, upload))?.success;
+  async function send(text: string, files: File[] = [], reply?: string, upload?: UploadOptions, nonce?: string) {
+    return !!(await post(text, files, reply, upload, nonce))?.success;
   }
 
-  async function sendSticker(sticker: Sticker, reply?: string) {
-    const result = await post("", [], reply, undefined, sticker.id);
+  async function sendSticker(sticker: Sticker, reply?: string, nonce?: string) {
+    const result = await post("", [], reply, undefined, nonce, sticker.id);
     if (result?.success) useStickerStore.getState().used(sticker.id);
     return result;
   }
 
   async function modify(message: string, action: GroupAction) {
-    if (!mounted || !active()) return false;
+    if (!mounted || isOut()) return false;
     const result = await updateGroupMessage(target, message, action);
-    if (active() && (result.httpStatus === 403 || (action.kind === "receipt" && result.httpStatus === 404))) {
+    if (!isOut() && (result.httpStatus === 403 || (action.kind === "receipt" && result.httpStatus === 404))) {
       index().invalidate();
     }
-    if (result.success && active() && action.kind !== "receipt") index().changed(id);
+    if (result.success && !isOut() && action.kind !== "receipt") index().changed(id);
     return result.success;
   }
 

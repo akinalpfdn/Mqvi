@@ -193,9 +193,11 @@
   color: var(--t1);
   border-radius: 50%;
 }
-.phone-composer .input-box :is(.composer-attach, .composer-expression) {
+.phone-composer .input-box :is(.composer-attach, .composer-expression, .composer-camera) {
   background: transparent;
 }
+.phone-composer .input-box .composer-camera { flex: none; overflow: hidden; }
+.phone-composer .input-box .composer-camera[data-hidden="true"] { width: 0; min-width: 0; padding: 0; opacity: 0; scale: .45; }
 .composer-primary { display: contents; }
 .phone-composer .composer-primary {
   display: grid;
@@ -231,6 +233,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .composer-attach > svg { transition: transform 420ms ease-in-out; }
+  .phone-composer .input-box .composer-camera { transition: width 260ms ease-in-out, opacity 200ms ease-in-out, scale 260ms ease-in-out; }
   .phone-composer .composer-swap > * {
     transition: opacity 360ms ease-in-out, transform 360ms ease-in-out, scale 360ms ease-in-out;
   }

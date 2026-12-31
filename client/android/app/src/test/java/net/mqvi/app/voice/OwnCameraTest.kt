@@ -211,6 +211,79 @@ class OwnCameraTest {
         }
     }
 
+    /** The app's own photo screen needs the camera while a call has it. */
+    @Test
+    fun `should let go of the camera while it is lent and go on where it was`() = runTest {
+        val camera = camera()
+        camera.goOnAir()
+        camera.lend()
+        assertTrue("free before the other opens it", world.live.isEmpty())
+        assertNull(world.published)
+        assertTrue("others will see it again", camera.isPaused)
+        camera.takeBack()
+        assertEquals(world.live.single(), world.published)
+        assertFalse(camera.isPaused)
+    }
+
+    @Test
+    fun `should not light a camera that was turned off, or a room that went, while it was lent`() = runTest {
+        val camera = camera()
+        camera.goOnAir()
+        camera.lend()
+        camera.goOffAir()
+        assertFalse(camera.isPaused)
+        camera.takeBack()
+        assertTrue(world.live.isEmpty())
+
+        camera.goOnAir()
+        camera.lend()
+        camera.roomChanged(allowed = false)
+        camera.takeBack()
+        assertTrue("the right to it is gone", world.live.isEmpty())
+
+        camera.goOnAir()
+        camera.lend()
+        camera.leave()
+        camera.takeBack()
+        assertTrue(world.live.isEmpty())
+    }
+
+    @Test
+    fun `should wait with a camera asked for while it is lent`() = runTest {
+        val camera = camera()
+        camera.lend()
+        camera.goOnAir()
+        assertTrue(world.live.isEmpty())
+        assertTrue(camera.isPaused)
+        camera.takeBack()
+        assertEquals(world.live.single(), world.published)
+    }
+
+    @Test
+    fun `should say when the camera does not come back`() = runTest {
+        val camera = camera()
+        camera.goOnAir()
+        camera.lend()
+        world.refusesOpen = true
+        assertTrue(runCatching { camera.takeBack() }.isFailure)
+        assertFalse(camera.isPaused)
+        assertTrue(world.live.isEmpty())
+    }
+
+    @Test
+    fun `should be free when lending it returns, also in the middle of an open`() = runTest {
+        world.opening = CompletableDeferred()
+        val camera = camera()
+        val on = async { runCatching { camera.goOnAir() } }
+        runCurrent()
+        val lent = async { camera.lend(); world.live.size }
+        runCurrent()
+        assertFalse(lent.isCompleted)
+        world.opening!!.complete(Unit)
+        assertEquals(0, lent.await())
+        assertTrue("not a failure of the call", on.await().isSuccess)
+    }
+
     /** Anything, in any order, with the steps cut anywhere: afterwards the camera is what was last asked for. */
     @Test
     fun `should end where the last wishes point after any sequence`() = runTest {
@@ -220,17 +293,20 @@ class OwnCameraTest {
             val camera = OwnCamera(backgroundScope, world, { world.shown = it }, { world.lost++ })
             var onAir = false
             var preview = false
+            var lent = false
             // Asked at once, as the page does; only the work behind it waits.
             fun ask(wish: suspend () -> Unit) = launch(start = CoroutineStart.UNDISPATCHED) { wish() }
             repeat(12) {
                 if (random.nextInt(4) == 0 && world.opening?.isActive != true) world.opening = CompletableDeferred()
                 if (random.nextInt(4) == 0 && world.publishing?.isActive != true) world.publishing = CompletableDeferred()
-                when (random.nextInt(7)) {
+                when (random.nextInt(9)) {
                     0, 1 -> { onAir = true; ask { camera.goOnAir() } }
                     2 -> { onAir = false; ask { camera.goOffAir() } }
                     3 -> { preview = true; ask { camera.openPreview() } }
                     4 -> { preview = false; camera.closePreview() }
                     5 -> camera.roomChanged(allowed = true)
+                    7 -> { lent = true; ask { camera.lend() } }
+                    8 -> { lent = false; ask { camera.takeBack() } }
                     // A reconnect empties the room's list and fills it again.
                     6 -> world.published?.let { track ->
                         world.published = null
@@ -246,9 +322,10 @@ class OwnCameraTest {
             world.opening?.complete(Unit)
             world.publishing?.complete(Unit)
             runCurrent()
-            assertEquals("seed $seed on the air", onAir, world.published != null)
-            assertEquals("seed $seed preview", preview, world.shown != null)
-            assertEquals("seed $seed captures", if (onAir || preview) 1 else 0, world.live.size)
+            assertEquals("seed $seed on the air", onAir && !lent, world.published != null)
+            assertEquals("seed $seed paused", onAir && lent, camera.isPaused)
+            assertEquals("seed $seed preview", preview && !lent, world.shown != null)
+            assertEquals("seed $seed captures", if ((onAir || preview) && !lent) 1 else 0, world.live.size)
             camera.leave()
             runCurrent()
             assertTrue("seed $seed freed", world.live.isEmpty())

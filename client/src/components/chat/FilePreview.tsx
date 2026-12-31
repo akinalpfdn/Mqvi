@@ -1,12 +1,16 @@
-/** FilePreview — Previews attached files before sending. Images show thumbnails. */
+/** FilePreview — Previews attached files, before sending and while they wait or go. Images show thumbnails. */
 import { useLayoutEffect, useRef } from "react";
+
+/** `waiting` for earlier messages, or `going` out: that is stopped by the upload's own button. */
+export type FileState = "waiting" | "going" | undefined;
 
 type FilePreviewProps = {
   files: File[];
+  stateOf?: (index: number) => FileState;
   onRemove: (index: number) => void;
 };
 
-function FilePreview({ files, onRemove }: FilePreviewProps) {
+function FilePreview({ files, stateOf, onRemove }: FilePreviewProps) {
   const row = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<HTMLElement, { x: number; y: number }>());
   useLayoutEffect(() => {
@@ -44,13 +48,13 @@ function FilePreview({ files, onRemove }: FilePreviewProps) {
         const id = JSON.stringify([file.name, file.size, file.lastModified, file.type]);
         const occurrence = counts.get(id) ?? 0;
         counts.set(id, occurrence + 1);
-        return <FilePreviewItem key={id + occurrence} file={file} onRemove={() => onRemove(index)} />;
+        return <FilePreviewItem key={id + occurrence} file={file} state={stateOf?.(index)} onRemove={() => onRemove(index)} />;
       })}
     </div>
   );
 }
 
-function FilePreviewItem({ file, onRemove }: { file: File; onRemove: () => void }) {
+function FilePreviewItem({ file, state, onRemove }: { file: File; state: FileState; onRemove: () => void }) {
   const image = useRef<HTMLImageElement>(null);
   useLayoutEffect(() => {
     if (!image.current) return;
@@ -60,8 +64,8 @@ function FilePreviewItem({ file, onRemove }: { file: File; onRemove: () => void 
   }, [file]);
 
   return (
-    <div className="file-preview-item">
-      <button className="file-preview-remove" onClick={onRemove}>✕</button>
+    <div className="file-preview-item" data-state={state}>
+      {state !== "going" && <button className="file-preview-remove" onClick={onRemove}>✕</button>}
       {file.type.startsWith("image/") ? <img ref={image} alt={file.name} /> : (
         <span className="file-preview-name">{file.name}</span>
       )}

@@ -15,6 +15,7 @@ import type { UploadOptions } from "../api/client";
 import type { E2EEPayload } from "../crypto/e2eePayload";
 import type { EncryptedFileMeta } from "../crypto/fileEncryption";
 import type { GeneratedThumbnail } from "../utils/imageEncoding";
+import { releaseNativeFile } from "../utils/nativePicker";
 import type { MessageReference, MessageSticker } from "../types";
 
 /** No answer, a timeout or a 5xx: the server may be fine later, so an unattended retry is safe. */
@@ -79,7 +80,7 @@ type OutboxState = {
   /** The user agreed to send it unencrypted: the sealed request is dropped with its mode. */
   sendAsPlaintext: (nonce: string) => void;
   setProgress: (nonce: string, progress: PendingProgress | null) => void;
-  /** Drops the entry and frees its previews. A no-op for a nonce no longer here. */
+  /** Drops the entry and frees its previews and the phone's own files. A no-op for a nonce no longer here. */
   remove: (nonce: string) => void;
   find: (nonce: string) => PendingMessage | undefined;
 };
@@ -93,8 +94,10 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
-function revokePreviews(entry: PendingMessage): void {
+/** Nothing shows or sends its files any more. */
+function releaseFiles(entry: PendingMessage): void {
   for (const att of entry.attachments) URL.revokeObjectURL(att.file_url);
+  entry.files.forEach(releaseNativeFile);
 }
 
 export const useOutboxStore = create<OutboxState>((set, get) => ({
@@ -149,7 +152,7 @@ export const useOutboxStore = create<OutboxState>((set, get) => ({
     preparedByNonce.delete(nonce);
     const entry = get().find(nonce);
     if (!entry) return;
-    revokePreviews(entry);
+    releaseFiles(entry);
     set((state) => {
       const left = state.pendingByConversation[entry.conversationId].filter((p) => p.nonce !== nonce);
       return {
@@ -354,7 +357,7 @@ export function resetOutbox(): void {
     activeAttempts.delete(nonce);
   }
   for (const list of Object.values(useOutboxStore.getState().pendingByConversation)) {
-    for (const entry of list) revokePreviews(entry);
+    for (const entry of list) releaseFiles(entry);
   }
   preparedByNonce.clear();
   useOutboxStore.setState({ pendingByConversation: {}, progressByNonce: {} });

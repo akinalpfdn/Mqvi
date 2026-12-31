@@ -9,17 +9,15 @@ import Growing from "./Growing";
 import MarkBar from "./MarkBar";
 import { toggled } from "./marks";
 import StickerTile from "./StickerTile";
-import type { OpenMenu } from "./StickersModal";
 
 type PackChooserProps = {
   library: StickerLibrary;
   pack: StickerPack;
   onAdd: (files: File[]) => void;
   onDone: () => void;
-  openMenu: OpenMenu;
 };
 
-function PackChooser({ library, pack, onAdd, onDone, openMenu }: PackChooserProps) {
+function PackChooser({ library, pack, onAdd, onDone }: PackChooserProps) {
   const { t } = useTranslation("chat");
   const addToPack = useStickerStore((s) => s.addToPack);
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
@@ -40,7 +38,7 @@ function PackChooser({ library, pack, onAdd, onDone, openMenu }: PackChooserProp
   return (
     <>
       <div className="sticker-actions">
-        <AddPictures disabled={library.stickers.length >= library.limits.max_per_user} onAdd={onAdd} openMenu={openMenu} />
+        <AddPictures room={library.limits.max_per_user - library.stickers.length} onAdd={onAdd} />
       </div>
       <h3 className="sticker-heading">{t("stickersSaved")}</h3>
       <p className="sticker-hint">{t(library.stickers.length === 0 ? "stickerChooseNone" : ids.length === 0 ? "stickerChooseAllIn" : "stickerChooseHint")}</p>

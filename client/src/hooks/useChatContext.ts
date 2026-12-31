@@ -84,9 +84,10 @@ export type ChatContextValue = {
   scrollToMessageId: string | null;
 
   // ─── Message Actions ───
-  sendMessage: (content: string, files?: File[], replyToId?: string, upload?: UploadOptions) => Promise<boolean>;
+  /** `nonce`: the message's own number, for when it has to be sent again. The outbox gives its own. */
+  sendMessage: (content: string, files?: File[], replyToId?: string, upload?: UploadOptions, nonce?: string) => Promise<boolean>;
   /** Sends a sticker as a message of its own. Absent where the conversation takes none. */
-  sendSticker?: (sticker: Sticker, replyToId?: string) => Promise<boolean>;
+  sendSticker?: (sticker: Sticker, replyToId?: string, nonce?: string) => Promise<boolean>;
   /**
    * True when sendMessage only queues the message and the bubble reports how delivery went — the
    * composer clears at once and shows no upload bar of its own. False: sendMessage resolves when

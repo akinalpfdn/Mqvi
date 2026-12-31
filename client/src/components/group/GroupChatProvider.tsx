@@ -63,8 +63,8 @@ export default function GroupChatProvider({ entry, me }: { entry: JoinedGroup; m
     canSend: true, canManageMessages: canPin, showRoleColors: false, addFilesRef,
     sendTyping: () => {}, sendsInBackground: false,
     sendMessage: (...args) => notify(thread.send(...args)),
-    sendSticker: async (sticker, reply) => {
-      const result = await thread.sendSticker(sticker, reply);
+    sendSticker: async (sticker, reply, nonce) => {
+      const result = await thread.sendSticker(sticker, reply, nonce);
       if (result && !result.success) useToastStore.getState().addToast("error", t(`chat:${stickerFailure(result)}`));
       return !!result?.success;
     },

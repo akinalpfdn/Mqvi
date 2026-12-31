@@ -32,6 +32,13 @@
     <!-- Android may restrict full-screen alerts to heads-up notifications. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
+    <!-- The gallery in the photo screen (shot/GalleryPanel.kt): Android hides its service from apps that do not name it. -->
+    <queries>
+        <intent>
+            <action android:name="com.android.photopicker.core.embedded.EmbeddedService.BIND" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

@@ -15,11 +15,12 @@ final class RoomCameras: NSObject, TrackDelegate {
     var onChange: (([String: Any]) -> Void)?
     var onPreviewFailed: (() -> Void)?
     private var own: OwnCamera<RoomCameras>?
+    private var lent = false
 
     func attach(_ room: Room) {
         generation += 1
         self.room = room
-        own = OwnCamera(device: self, show: { NativeShareVideo.preview.setTrack($0, for: "preview") },
+        own = OwnCamera(device: self, lent: lent, show: { NativeShareVideo.preview.setTrack($0, for: "preview") },
                         previewLost: { [weak self] in self?.onPreviewFailed?() })
         visibility.onLost = { [weak self] in Task { await self?.turnOff() } }
         refresh(room)
@@ -95,6 +96,23 @@ final class RoomCameras: NSObject, TrackDelegate {
         NativeShareVideo.preview.teardown()
     }
 
+    /// The app's photo screen takes the camera, from this room and from any joined meanwhile. Returns when it is free.
+    func lend() async {
+        lent = true
+        await own?.lend()
+        if let room { refresh(room) }
+    }
+
+    /// Throws when the camera does not come back to a call that had it.
+    func takeBack() async throws {
+        lent = false
+        defer { if let room { refresh(room) } }
+        try await own?.takeBack()
+    }
+
+    /// Whether the camera belongs on the air, now or once it is back: what a new room has to go on with.
+    var isSending: Bool { own?.isPaused == true || room?.localParticipant.isCameraEnabled() == true }
+
     func refresh(_ room: Room) {
         guard self.room === room, let localId = room.localParticipant.identity?.stringValue else { return }
         let local = room.localParticipant
@@ -133,7 +151,8 @@ final class RoomCameras: NSObject, TrackDelegate {
         own?.roomChanged(allowed: permitted)
         state = ["generation": generation, "localId": localId, "allowed": permitted,
                  "front": own?.front != false, "ratios": ratios,
-                 "cameras": cameras, "muted": muted, "reconnecting": room.connectionState == .reconnecting]
+                 "cameras": cameras, "muted": muted, "reconnecting": room.connectionState == .reconnecting,
+                 "paused": own?.isPaused == true]
         onChange?(state)
     }
 
@@ -145,6 +164,8 @@ final class RoomCameras: NSObject, TrackDelegate {
         }
     }
 }
+
+extension RoomCameras: ShotCameraCall {}
 
 /// Every camera track is made here: one the SDK made would know nothing about the chosen background.
 extension RoomCameras: OwnCameraDevice {

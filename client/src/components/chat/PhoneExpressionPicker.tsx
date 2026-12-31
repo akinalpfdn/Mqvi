@@ -7,8 +7,6 @@ import StickerPicker from "../stickers/StickerPicker";
 import type { Sticker } from "../../types";
 
 type Tab = "emoji" | "gif" | "sticker";
-const WITHOUT_STICKERS: Tab[] = ["emoji", "gif"];
-const ALL: Tab[] = [...WITHOUT_STICKERS, "sticker"];
 
 type Props = {
   tab: Tab;
@@ -16,7 +14,8 @@ type Props = {
   onTab: (tab: Tab) => void;
   onSearch: () => void;
   onEmoji: (emoji: string) => void;
-  onGif: (url: string) => void;
+  /** Absent where a GIF cannot go: the tab is not there. */
+  onGif?: (url: string) => void;
   /** Absent where the conversation takes no stickers: the tab is not there. */
   onSticker?: (sticker: Sticker) => void;
   onManageStickers: (place: string) => void;
@@ -26,7 +25,7 @@ type Props = {
 export default function PhoneExpressionPicker({ tab: asked, searching, onTab, onSearch, onEmoji, onGif, onSticker, onManageStickers, onClose }: Props) {
   const { t } = useTranslation("chat");
   const id = useId();
-  const tabs = onSticker ? ALL : WITHOUT_STICKERS;
+  const tabs: Tab[] = ["emoji", ...(onGif ? ["gif"] as const : []), ...(onSticker ? ["sticker"] as const : [])];
   // Stickers can go while they are open: another server, or a conversation that became encrypted.
   const tab = tabs.includes(asked) ? asked : "emoji";
   const index = tabs.indexOf(tab);
@@ -85,7 +84,7 @@ export default function PhoneExpressionPicker({ tab: asked, searching, onTab, on
               role="tabpanel" aria-label={t(name)} inert={tab !== name} data-side={i - index}>
               {(i === index || i === neighbor) && (name === "emoji"
                 ? <EmojiPicker docked searching={searching} onSelect={onEmoji} onClose={onClose} />
-                : name === "gif" ? <GifPicker docked searching={searching} onSelect={onGif} onClose={onClose} />
+                : name === "gif" ? onGif && <GifPicker docked searching={searching} onSelect={onGif} onClose={onClose} />
                 : onSticker && <StickerPicker docked onSelect={onSticker} onManage={onManageStickers} onClose={onClose} />)}
             </div>
           ))}

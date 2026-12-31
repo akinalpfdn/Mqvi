@@ -11,12 +11,13 @@
  *   Reused for both creating new badges and editing existing ones.
  */
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import Modal from "../shared/Modal";
 import { useBadgeStore } from "../../stores/badgeStore";
 import { BADGE_ICONS, getBadgeIcon } from "../../utils/badgeIcons";
 import { useConfirm } from "../../hooks/useConfirm";
+import { usePictures } from "../../hooks/usePictures";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { MAX_BADGE_ICON_SIZE } from "../../utils/constants";
 import * as badgeApi from "../../api/badges";
@@ -67,7 +68,6 @@ function BadgeAssignModal({ member, onClose }: BadgeAssignModalProps) {
   const [color2, setColor2] = useState<string | null>(null);
   const [useGradient, setUseGradient] = useState(false);
   const [saving, setSaving] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Fetch badge templates + user badges on mount
   useEffect(() => {
@@ -155,12 +155,14 @@ function BadgeAssignModal({ member, onClose }: BadgeAssignModalProps) {
   }
 
   // ── Create / Edit handlers ──
-  async function handleUploadIcon(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const { open: openPictures, sources } = usePictures({
+    label: t("badgeIconUpload"), accept: "image/png,image/jpeg,image/gif,image/webp,image/svg+xml", maxBytes: MAX_BADGE_ICON_SIZE,
+    onFiles: ([file]) => void handleUploadIcon(file),
+  });
+
+  async function handleUploadIcon(file: File) {
     if (file.size > MAX_BADGE_ICON_SIZE) {
       notifyRejected([file], { reason: "size", maxBytes: MAX_BADGE_ICON_SIZE });
-      e.target.value = "";
       return;
     }
     setUploading(true);
@@ -412,7 +414,7 @@ function BadgeAssignModal({ member, onClose }: BadgeAssignModalProps) {
                   <img src={customIconUrl} alt="" className="bam-upload-img" />
                   <button
                     className="bam-upload-change"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={openPictures}
                   >
                     {t("badgeIconChange")}
                   </button>
@@ -420,7 +422,7 @@ function BadgeAssignModal({ member, onClose }: BadgeAssignModalProps) {
               ) : (
                 <button
                   className="bam-upload-btn"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={openPictures}
                   disabled={uploading}
                 >
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -429,13 +431,7 @@ function BadgeAssignModal({ member, onClose }: BadgeAssignModalProps) {
                   <span>{uploading ? t("uploading") : t("badgeIconUpload")}</span>
                 </button>
               )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
-                className="bam-file-input"
-                onChange={handleUploadIcon}
-              />
+              {sources}
             </div>
           )}
         </div>

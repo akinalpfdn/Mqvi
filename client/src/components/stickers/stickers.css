@@ -139,6 +139,7 @@ button.msg-sticker { cursor: pointer; }
   position: relative;
   width: min(100%, calc(var(--cut-height) * var(--cut-ratio)));
   aspect-ratio: var(--cut-ratio);
+  -webkit-user-select: none;
   user-select: none;
 }
 .sticker-cut-stage:not([data-shape="whole"]) { touch-action: none; }
@@ -216,7 +217,8 @@ button.msg-sticker { cursor: pointer; }
 }
 
 /* ─── Phones ─── */
-.sticker-sheet { overflow-x: clip; padding: 4px 16px 16px; -webkit-touch-callout: none; user-select: none; }
+.sticker-sheet { overflow-x: clip; padding: 4px 16px 16px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.sticker-sheet input { -webkit-user-select: text; user-select: text; }
 /* Stays in reach, with its way back, however far the sheet is scrolled. */
 .sticker-sheet-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px; min-height: 36px; margin: 0 -16px 8px; padding: 2px 16px; background: var(--bg-2); }
 .sticker-sheet-head > .sticker-head-btn { width: var(--mobile-touch-target); height: var(--mobile-touch-target); margin-block: -6px; }
@@ -229,7 +231,7 @@ button.msg-sticker { cursor: pointer; }
 .phone-gif-picker .sticker-tabs { padding-block: 2px; }
 .phone-gif-picker .sticker-tab { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
 .phone-gif-picker .sticker-picker-body { flex: 1; }
-.phone-gif-picker .sticker-cell { -webkit-touch-callout: none; user-select: none; }
+.phone-gif-picker .sticker-cell { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .phone-gif-picker .sticker-pack-edit, .sticker-sheet :is(.settings-btn, .sticker-pack-edit) { min-height: var(--mobile-touch-target); }
 .sticker-sheet .sticker-hint { font-size: 14px; }
 /* Five in a row on a phone: a user looks through hundreds. */

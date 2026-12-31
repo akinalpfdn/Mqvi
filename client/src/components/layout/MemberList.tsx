@@ -8,6 +8,7 @@ import { useMemberStore, useActiveMembers } from "../../stores/memberStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useMobileStore } from "../../stores/mobileStore";
 import { useServerStore } from "../../stores/serverStore";
+import { useSidebarStore } from "../../stores/sidebarStore";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { usePanelSpring } from "./usePanelSpring";
 import { useResizeHandle } from "../../hooks/useResizeHandle";
@@ -98,12 +99,13 @@ function MemberList({ phone = false }: { phone?: boolean }) {
   const isMobile = useIsMobile();
   const activeServer = useServerStore((s) => s.activeServer);
 
-  // When the Friends view is focused, the panel shows friends' voice activity
+  // With the friends on the left, or their page focused, the panel shows friends' voice activity
   // instead of the active server's member list.
-  const isFriendsView = useUIStore((s) => {
+  const isFriendsPage = useUIStore((s) => {
     const panel = s.panels[s.activePanelId];
     return panel?.tabs.find((t) => t.id === panel.activeTabId)?.type === "friends";
   });
+  const isFriendsView = useSidebarStore((s) => s.showsFriends) || isFriendsPage;
 
   const { width, handleMouseDown, isDragging } = useResizeHandle({
     initialWidth: MEMBERS_DEFAULT,

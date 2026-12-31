@@ -1,6 +1,7 @@
 /** Turns a picked picture into what the server takes as a sticker. */
 
 import { encodeCanvas, fitWithin, hasTransparentPixels } from "./imageEncoding";
+import { openPicture } from "./openPicture";
 import { cutBounds, drawCut, type Cut } from "./stickerCut";
 import type { StickerLibrary } from "../types";
 
@@ -70,11 +71,6 @@ export function isAnimatedPicture(bytes: Uint8Array): boolean {
   }
 }
 
-function decode(picture: Blob): Promise<ImageBitmap> {
-  // Upright: a canvas carries no rotation mark.
-  return createImageBitmap(picture, { imageOrientation: "from-image" });
-}
-
 /** A moving picture is never cut: a canvas keeps one frame of it. */
 export async function readPicture(file: Blob, limits: Limits): Promise<PickedPicture> {
   if (file.size > MAX_SOURCE_BYTES) return { refused: "stickerTooLarge" };
@@ -84,7 +80,7 @@ export async function readPicture(file: Blob, limits: Limits): Promise<PickedPic
   }
   let bitmap: ImageBitmap;
   try {
-    bitmap = await decode(file);
+    bitmap = await openPicture(file);
   } catch {
     return { refused: "stickerInvalidImage" };
   }
@@ -100,7 +96,7 @@ const LOOK_EDGE = 128;
 
 /** Whether anything in it is clear. Of a moving picture the first frame tells. */
 export async function isSeeThrough(picture: Blob): Promise<boolean> {
-  const bitmap = await decode(picture);
+  const bitmap = await openPicture(picture);
   try {
     const canvas = document.createElement("canvas");
     Object.assign(canvas, fitWithin(bitmap.width, bitmap.height, LOOK_EDGE, LOOK_EDGE));
@@ -120,7 +116,7 @@ export async function isSeeThrough(picture: Blob): Promise<boolean> {
 export async function encodeSticker(picture: StillPicture, limits: Limits, cut: Cut = { shape: "whole" }): Promise<Blob | null> {
   if (cut.shape === "whole" && picture.fits) return picture.still;
   const bounds = cutBounds(cut, picture);
-  const bitmap = await decode(picture.still);
+  const bitmap = await openPicture(picture.still);
   try {
     // Without a WebP encoder the picture becomes a PNG, which only gets smaller with fewer pixels.
     for (const scale of [1, 0.75, 0.5, 0.375]) {

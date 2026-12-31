@@ -1,5 +1,6 @@
 /** A message this user sent stays on screen even if the conversation's history could not be read yet. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../hooks/useChatContext";
 import type { DMMessage, Message, User } from "../../types";
@@ -55,6 +56,27 @@ afterEach(() => {
   cleanup();
   useMessageStore.getState().invalidateFetchCache();
   useDMStore.getState().invalidateFetchCache();
+});
+
+it("should send to the server the message was written for, also when another one is open by the time it goes", async () => {
+  const { useServerStore } = await import("../../stores/serverStore");
+  const { useChatContext } = await import("../../hooks/useChatContext");
+  const send = vi.fn(async () => true);
+  const before = useMessageStore.getState();
+  useMessageStore.setState({ sendMessage: send });
+  useServerStore.setState({ activeServerId: "written-for" });
+  let context!: ReturnType<typeof useChatContext>;
+  function Field() {
+    const now = useChatContext();
+    useEffect(() => { context ??= now; });
+    return null;
+  }
+  render(<ChannelChatProvider channelId="c" channelName="c" sendTyping={vi.fn()}><Field /></ChannelChatProvider>);
+  act(() => useServerStore.setState({ activeServerId: "opened-since" }));
+  await context.sendMessage("hi");
+  expect(send).toHaveBeenCalledWith("c", "hi", undefined, undefined, "written-for", undefined);
+  useMessageStore.setState(before);
+  useServerStore.setState({ activeServerId: null });
 });
 
 describe.each(kinds)("a $kind whose history could not be read", ({ chat, arrive, tab }) => {

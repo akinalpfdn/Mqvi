@@ -1,5 +1,6 @@
 // First import: error reporting listens before any other module runs (see errorReporting.ts).
 import { errorReporting } from "./errorReporting";
+import "./utils/olderSafari";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, HashRouter } from "react-router-dom";

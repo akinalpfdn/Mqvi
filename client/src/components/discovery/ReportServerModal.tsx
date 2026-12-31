@@ -1,8 +1,9 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { reportServer } from "../../api/discovery";
 import { useUploadProgress } from "../../hooks/useUploadProgress";
+import { usePictures } from "../../hooks/usePictures";
 import { useFileRejectionNotice } from "../../hooks/useFileRejectionNotice";
 import { validateFiles, partitionFiles } from "../../utils/fileValidation";
 import { MAX_FILE_SIZE } from "../../utils/constants";
@@ -43,7 +44,6 @@ function ReportServerModal({ serverId, serverName, onClose }: Props) {
   const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
     useUploadProgress();
   const notifyRejected = useFileRejectionNotice();
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isValid = reason !== null && description.trim().length >= 10;
 
@@ -86,11 +86,9 @@ function ReportServerModal({ serverId, serverName, onClose }: Props) {
     if (pasted.length > 0) addFiles(pasted);
   }
 
-  function handleFileInputChange(e: React.ChangeEvent<HTMLInputElement>) {
-    if (!e.target.files) return;
-    addFiles(Array.from(e.target.files));
-    e.target.value = "";
-  }
+  const { open, sources } = usePictures({
+    label: t("reportEvidenceLabel"), accept: "image/jpeg,image/png,image/gif,image/webp", maxFiles: MAX_EVIDENCE_FILES - files.length, onFiles: addFiles,
+  });
 
   async function handleSubmit() {
     if (!isValid || !reason || submitting) return;
@@ -177,19 +175,12 @@ function ReportServerModal({ serverId, serverName, onClose }: Props) {
               <button
                 type="button"
                 className="report-evidence-drop"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={open}
               >
                 <span className="report-evidence-hint">{t("reportEvidenceHint")}</span>
               </button>
             )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/gif,image/webp"
-              multiple
-              style={{ display: "none" }}
-              onChange={handleFileInputChange}
-            />
+            {sources}
           </div>
 
           {uploadProgress && (

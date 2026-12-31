@@ -7,6 +7,7 @@ import { updateDraftReply } from "./shared/draftReply";
 import { useAuthStore } from "./authStore";
 import { isAppInForeground } from "./appFocusStore";
 import { draftKey, useMobileStore } from "./mobileStore";
+import { endSends } from "./composerSendStore";
 import { useVoiceStore } from "./voiceStore";
 import * as api from "../api/voiceMessages";
 import type { UploadOptions } from "../api/client";
@@ -204,6 +205,7 @@ export const useVoiceMessageStore = create<VoiceMessageState>((set, get) => {
         const key = draftKey(user, "voice", id);
         const mobile = useMobileStore.getState();
         if (mobile.drafts[key]) mobile.updateDraft(key, (d) => ({ ...d, text: "", reply: null, mentions: [] }));
+        endSends((one) => one === key);
       }
       const sessions = { ...get().sessions };
       const messagesByChannel = { ...get().messagesByChannel };

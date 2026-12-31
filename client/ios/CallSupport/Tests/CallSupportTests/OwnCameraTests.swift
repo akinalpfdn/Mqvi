@@ -195,21 +195,89 @@ final class OwnCameraTests: XCTestCase {
         }
     }
 
+    /// The app's own photo screen needs the camera while a call has it.
+    func testShouldLetGoOfTheCameraWhileItIsLentAndGoOnWhereItWas() async throws {
+        let (camera, world) = make()
+        try await camera.goOnAir()
+        await camera.lend()
+        XCTAssertTrue(world.live.isEmpty, "free before the other opens it")
+        XCTAssertNil(world.published)
+        XCTAssertTrue(camera.isPaused)
+        try await camera.takeBack()
+        XCTAssertTrue(world.live.first === world.published)
+        XCTAssertFalse(camera.isPaused)
+    }
+
+    func testShouldNotLightACameraThatWasTurnedOffOrARoomThatWentWhileItWasLent() async throws {
+        let (camera, world) = make()
+        try await camera.goOnAir()
+        await camera.lend()
+        await camera.goOffAir()
+        try await camera.takeBack()
+        XCTAssertTrue(world.live.isEmpty)
+
+        try await camera.goOnAir()
+        await camera.lend()
+        camera.roomChanged(allowed: false)
+        try await camera.takeBack()
+        XCTAssertTrue(world.live.isEmpty, "the right to it is gone")
+
+        try await camera.goOnAir()
+        await camera.lend()
+        camera.leave()
+        try await camera.takeBack()
+        XCTAssertTrue(world.live.isEmpty)
+    }
+
+    func testShouldWaitWithACameraAskedForWhileItIsLent() async throws {
+        let (camera, world) = make()
+        await camera.lend()
+        try await camera.goOnAir()
+        XCTAssertTrue(world.live.isEmpty)
+        XCTAssertTrue(camera.isPaused)
+        try await camera.takeBack()
+        XCTAssertNotNil(world.published)
+    }
+
+    func testShouldSayWhenTheCameraDoesNotComeBack() async throws {
+        let (camera, world) = make()
+        try await camera.goOnAir()
+        await camera.lend()
+        world.refusesOpen = true
+        await assertThrows { try await camera.takeBack() }
+        XCTAssertFalse(camera.isPaused)
+    }
+
+    func testShouldBeFreeWhenLendingItReturnsAlsoInTheMiddleOfAnOpen() async throws {
+        let (camera, world) = make()
+        world.opening.close()
+        let on = Task { try await camera.goOnAir() }
+        await settle()
+        let lent = Task { await camera.lend(); return world.live.count }
+        await settle()
+        world.opening.open()
+        let live = await lent.value
+        XCTAssertEqual(live, 0)
+        try await on.value
+    }
+
     /// Anything, in any order, with the steps cut anywhere: afterwards the camera is what was last asked for.
     func testShouldEndWhereTheLastWishesPointAfterAnySequence() async {
         for seed in 0..<400 {
             var random = SeededRandom(state: UInt64(seed) &* 7919 &+ 1)
             let (camera, world) = make()
-            var onAir = false, preview = false
+            var onAir = false, preview = false, lent = false
             for _ in 0..<12 {
                 if Int.random(in: 0..<4, using: &random) == 0 { world.opening.close() }
                 if Int.random(in: 0..<4, using: &random) == 0 { world.publishing.close() }
-                switch Int.random(in: 0..<7, using: &random) {
+                switch Int.random(in: 0..<9, using: &random) {
                 case 0, 1: onAir = true; Task { try? await camera.goOnAir() }
                 case 2: onAir = false; Task { await camera.goOffAir() }
                 case 3: preview = true; Task { try? await camera.openPreview() }
                 case 4: preview = false; await Task.yield(); camera.closePreview()
                 case 5: camera.roomChanged(allowed: true)
+                case 7: lent = true; Task { await camera.lend() }
+                case 8: lent = false; Task { try? await camera.takeBack() }
                 default:
                     // A reconnect empties the room's list and fills it again.
                     guard let track = world.published else { break }
@@ -227,9 +295,10 @@ final class OwnCameraTests: XCTestCase {
             world.publishing.open()
             await settle()
             await settle()
-            XCTAssertEqual(world.published != nil, onAir, "seed \(seed) on the air")
-            XCTAssertEqual(world.shown != nil, preview, "seed \(seed) preview")
-            XCTAssertEqual(world.live.count, onAir || preview ? 1 : 0, "seed \(seed) captures")
+            XCTAssertEqual(world.published != nil, onAir && !lent, "seed \(seed) on the air")
+            XCTAssertEqual(camera.isPaused, onAir && lent, "seed \(seed) paused")
+            XCTAssertEqual(world.shown != nil, preview && !lent, "seed \(seed) preview")
+            XCTAssertEqual(world.live.count, (onAir || preview) && !lent ? 1 : 0, "seed \(seed) captures")
             camera.leave()
             await settle()
             XCTAssertTrue(world.live.isEmpty, "seed \(seed) freed")

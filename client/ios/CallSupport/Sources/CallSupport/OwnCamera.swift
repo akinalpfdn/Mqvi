@@ -22,6 +22,8 @@ protocol OwnCameraDevice: AnyObject {
 /// wishes again before every step, so a wish that changed meanwhile is never carried out late. What the
 /// room lists as published is asked only to take something back: that list is briefly empty while a
 /// room reconnects or closes.
+///
+/// The app's own photo screen borrows the camera: nothing is captured while it is lent, and the wishes wait.
 @MainActor
 final class OwnCamera<Device: OwnCameraDevice> {
     typealias Track = Device.Track
@@ -35,6 +37,9 @@ final class OwnCamera<Device: OwnCameraDevice> {
     private var onAir = false
     private var previewing = false
     private var left = false
+    private var lent: Bool
+    /// Others see this camera again once it is back.
+    var isPaused: Bool { lent && onAir }
 
     private var track: Track?
     private var published = false
@@ -45,7 +50,8 @@ final class OwnCamera<Device: OwnCameraDevice> {
     private var previewError: Error?
     private var previewCallers = 0
 
-    init(device: Device, show: @escaping (Track?) -> Void, previewLost: @escaping () -> Void) {
+    init(device: Device, lent: Bool = false, show: @escaping (Track?) -> Void, previewLost: @escaping () -> Void) {
+        self.lent = lent
         self.device = device
         self.show = show
         self.previewLost = previewLost
@@ -81,6 +87,20 @@ final class OwnCamera<Device: OwnCameraDevice> {
         previewing = false
         present()
         Task { await settle() }
+    }
+
+    /// Returns when the camera is free for somebody else.
+    func lend() async {
+        lent = true
+        await settle()
+    }
+
+    /// Throws when others were to see the camera and it does not open any more.
+    func takeBack() async throws {
+        lent = false
+        airError = nil
+        await settle()
+        if let airError { throw airError }
     }
 
     /// Only while others can see it.
@@ -123,11 +143,11 @@ final class OwnCamera<Device: OwnCameraDevice> {
     private func step() async -> Bool {
         if left { return false }
         guard let held = track else {
-            guard onAir || previewing else { return false }
+            guard !lent, onAir || previewing else { return false }
             await open()
             return true
         }
-        if !onAir, !previewing {
+        if lent || (!onAir && !previewing) {
             track = nil
             published = false
             present()

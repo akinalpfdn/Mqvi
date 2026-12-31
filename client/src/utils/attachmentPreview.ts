@@ -46,11 +46,10 @@ async function nativePoster(file: File): Promise<GeneratedThumbnail | null> {
   }
 }
 
+/** The phone's own file stays: it belongs to whoever sends it, who may have to try again. */
 export async function buildAttachmentPreview(
   file: File,
   signal?: AbortSignal
 ): Promise<GeneratedThumbnail | null> {
-  const browserPreview = await createAttachmentPreview(file, signal);
-  if (browserPreview) return browserPreview;
-  return nativePoster(file);
+  return await createAttachmentPreview(file, signal) ?? nativePoster(file);
 }

@@ -11,13 +11,14 @@ import { formatBytes } from "../utils/formatBytes";
 type Rejection =
   | { reason: "size" | "e2eeSize"; maxBytes: number }
   | { reason: "type" }
-  | { reason: "count"; max: number };
+  | { reason: "count" | "room"; max: number };
 
 const KEYS: Record<Rejection["reason"], { one: string; many: string }> = {
   size: { one: "fileTooLarge", many: "filesTooLarge" },
   e2eeSize: { one: "fileTooLargeEncrypted", many: "filesTooLargeEncrypted" },
   type: { one: "fileTypeNotAllowed", many: "filesTypeNotAllowed" },
   count: { one: "tooManyFiles", many: "tooManyFiles" },
+  room: { one: "noRoomForFiles", many: "noRoomForFiles" },
 };
 
 function useFileRejectionNotice() {
@@ -37,7 +38,7 @@ function useFileRejectionNotice() {
       let limit = "";
       if (rejection.reason === "size" || rejection.reason === "e2eeSize") {
         limit = formatBytes(rejection.maxBytes);
-      } else if (rejection.reason === "count") {
+      } else if (rejection.reason === "count" || rejection.reason === "room") {
         limit = String(rejection.max);
       }
 

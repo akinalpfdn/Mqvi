@@ -1,7 +1,7 @@
 /** MessageInput — Message compose area. Works in both channel and DM via ChatContext. */
 
-import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
-import { createPortal } from "react-dom";
+import { useState, useRef, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { useComposerFiles } from "./useComposerFiles";
 import { useComposerCommands } from "./useComposerCommands";
 import { useTranslation } from "react-i18next";
@@ -9,18 +9,17 @@ import { useChatContext } from "../../hooks/useChatContext";
 import { useStickerStore } from "../../stores/stickerStore";
 import { useToastStore } from "../../stores/toastStore";
 import type { Sticker } from "../../types";
+import { forgetText, onReturned, placeFiles, placeText, useComposerSendStore, type ComposerSend, type Returned } from "../../stores/composerSendStore";
+import { usePhotoSessionStore } from "../../stores/photoSessionStore";
 import { draftKey, useMobileStore } from "../../stores/mobileStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useRolesForServer } from "../../stores/roleStore";
 import { useIsTouch } from "../../hooks/useMediaQuery";
-import { useUploadProgress } from "../../hooks/useUploadProgress";
 import {
-  editMentions, isUndo, mentionBeingTyped, mentionsToTokens, moveMentions, pickMention,
-  type MentionSelection, type MentionText, type TextEdit,
+  editMentions, isUndo, mentionsToTokens, NOTHING_WRITTEN, type MentionText, type TextEdit,
 } from "../../utils/mentions";
-import { textLeftAfterSend } from "../../utils/composerText";
-import { MAX_MESSAGE_LENGTH } from "../../utils/constants";
+import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "../../utils/constants";
 import {
   executeChatCommand,
   getCommandQuery,
@@ -30,12 +29,14 @@ import {
 import EmojiPicker from "../shared/EmojiPicker";
 import PhoneExpressionPicker from "./PhoneExpressionPicker";
 import { useKeyboardPictures } from "./useKeyboardPictures";
+import { useMentionTyping } from "./useMentionTyping";
 import { usePhonePicker } from "./usePhonePicker";
 import GifPicker from "../shared/GifPicker";
 import StickerPicker from "../stickers/StickerPicker";
 import StickersModal from "../stickers/StickersModal";
 import MobileBottomSheet from "../shared/MobileBottomSheet";
 import UploadProgress from "../shared/UploadProgress";
+import PhotoEditor, { type Unfinished } from "../photo/PhotoEditor";
 import FilePreview from "./FilePreview";
 import MentionAutocomplete from "./MentionAutocomplete";
 import CommandAutocomplete from "./CommandAutocomplete";
@@ -56,13 +57,16 @@ const MAX_INPUT_RATIO = 0.5; // and never taller than half the viewport
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content") === true;
 
-const NOTHING_WRITTEN: MentionText = { text: "", mentions: [] };
-
-function leftAfterSend({ text, mentions }: MentionText, sent: string): MentionText {
-  const left = textLeftAfterSend(text, sent);
-  // Only the front was taken off, as an edit with the cursor there.
-  return { text: left, mentions: moveMentions(mentions, text, left, 0) };
+function CameraIcon({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+      <circle cx="12" cy="13" r="4" />
+    </svg>
+  );
 }
+
+const NO_SENDS: ComposerSend[] = [];
 
 function MessageInput(props: MessageInputProps) {
   const { mode, channelId } = useChatContext();
@@ -70,15 +74,16 @@ function MessageInput(props: MessageInputProps) {
   const phone = useUIStore((s) => s.singleConversation);
   const identity = draftKey(owner ?? "", mode, channelId ?? "");
   const draftId = (phone || mode === "group") && channelId && owner ? identity : null;
-  return <Composer key={identity} {...props} draftId={draftId} />;
+  return <Composer key={identity} {...props} identity={identity} draftId={draftId} />;
 }
 
-function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string | null }) {
+function Composer({ openSearch, identity, draftId }: MessageInputProps & { identity: string; draftId: string | null }) {
   const { t } = useTranslation("chat");
   const executeCommandAction = useComposerCommands(openSearch);
   const {
     mode,
     channelId,
+    channelName,
     serverId,
     canSend,
     sendMessage,
@@ -98,6 +103,11 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const owner = useAuthStore((s) => s.user?.id);
   const draft = useMobileStore((s) => draftId ? s.drafts[draftId] : undefined);
   const [local, setLocal] = useState<MentionText>(NOTHING_WRITTEN);
+  const localNow = useRef(local);
+  function putLocal(next: MentionText) {
+    localNow.current = next;
+    setLocal(next);
+  }
   const { text: content, mentions } = draftId ? draft ?? NOTHING_WRITTEN : local;
   // Kept out of the draft: the field's own undo goes no further back than this mount.
   const undoRef = useRef<MentionText>(undefined);
@@ -105,20 +115,23 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     if (draftId && useAuthStore.getState().user?.id !== owner) return;
     undoRef.current = next.before;
     const { text, mentions } = next;
+    if (!text) forgetText(identity);
     if (draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, text, mentions }));
-    else setLocal({ text, mentions });
+    else putLocal({ text, mentions });
   }
   function edit(change: TextEdit) {
-    const edited = editMentions({ text: content, mentions, before: undoRef.current }, change, { members, roles });
+    const edited = editMentions(readWritten(), change, { members, roles });
     write(edited);
     return edited;
   }
-  const [isSending, setIsSending] = useState(false);
-  const sending = useRef(false);
-  const running = useRef<Promise<unknown>>(Promise.resolve());
-  const stickerQueue = useRef<Promise<void>>(Promise.resolve());
-  const { progress: uploadProgress, begin: beginUpload, end: endUpload, cancel: cancelUpload } =
-    useUploadProgress();
+  /** On their way or waiting, whoever sent them: this field can have been closed in between. */
+  const sends = useComposerSendStore((s) => s.sends[identity]) ?? NO_SENDS;
+  const uploadProgress = useComposerSendStore((s) => s.progress[identity]);
+  const isGone = useRef(false);
+  useEffect(() => {
+    isGone.current = false;
+    return () => { isGone.current = true; };
+  }, []);
 
   // Manual resize: null = auto-grow to content (default), a number = user-dragged fixed height.
   const [manualHeight, setManualHeight] = useState<number | null>(null);
@@ -131,23 +144,23 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const [showStickerPicker, setShowStickerPicker] = useState(false);
   /** What the stickers' window opens on; null while it is closed. */
   const [stickerPlace, setStickerPlace] = useState<string | null>(null);
-  const closeStickers = useCallback(() => setStickerPlace(null), []);
+  const closeStickers = useCallback(() => setStickerPlace(null), [setStickerPlace]);
 
-  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [commandQuery, setCommandQuery] = useState<string | null>(null);
-  const mentionStartRef = useRef<number>(-1);
-
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const dock = usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
-  const panel = dock.picker?.panel;
+  const readWritten = () => ({ text: content, mentions, before: undoRef.current });
+  const mention = useMentionTyping(textareaRef, readWritten, write);
+  const { slot, sheet, snap, picker, closing, open: openPanel, close: closePanel, back: closePanelBack, returnToKeyboard, toggleSearch } =
+    usePhonePicker(textareaRef, phoneComposer && canSend ? channelId : null);
+  const panel = picker?.panel;
   const expressionsOpen = panel === "emoji" || panel === "gif" || panel === "sticker";
-  const showKeyboard = expressionsOpen && !dock.closing && dock.picker?.mode !== "return";
-  const attachmentsOpen = panel === "attachments" && !dock.closing && dock.picker?.mode !== "return";
-  const pickerProps = dock.picker && {
+  const showKeyboard = expressionsOpen && !closing && picker?.mode !== "return";
+  const attachmentsOpen = panel === "attachments" && !closing && picker?.mode !== "return";
+  const pickerProps = picker && {
     "data-panel": panel,
-    "data-enter": dock.picker.animate || undefined,
-    "data-mode": dock.picker.mode,
-    style: dock.picker.height ? { "--picker-height": `${dock.picker.height}px` } as React.CSSProperties : undefined,
+    "data-enter": picker.animate || undefined,
+    "data-mode": picker.mode,
+    style: picker.height ? { "--picker-height": `${picker.height}px` } as React.CSSProperties : undefined,
   };
   // Three inputs rather than one whose accept is rewritten before each click: accept is what
   // decides which picker the OS opens, and mutating it imperatively races the click on Android.
@@ -156,8 +169,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
 
-  const { files, clearSentFiles, acceptFiles, pickFrom, handlePaste, handleFileSelect, handleFileRemove } =
-    useComposerFiles(() => { dock.close(); setShowAttachSheet(false); });
+  const { files, besidePhotos, fit, handOver, rearrange, acceptFiles, pickFrom, photoEditor, handlePaste, handleFileSelect, handlePictureSelect, handleFileRemove } =
+    useComposerFiles(identity, () => { closePanel(); setShowAttachSheet(false); });
 
   useEffect(() => {
     // On touch, auto-focusing on every channel/DM switch yanks the soft keyboard open unprompted.
@@ -195,31 +208,69 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     ta.style.height = `${Math.min(ta.scrollHeight, AUTO_MAX_HEIGHT)}px`;
   }, [content, manualHeight]);
 
-  /** `alone`: it went out by itself, so only the reply it answered goes. */
-  function clearInput(sentContent = content, alone = false) {
+  // The outbox shows its own. These come first: they are older than what the field holds.
+  const onTheWay = useMemo(() => (sendsInBackground ? [] : sends.flatMap((send) => send.files.map((file) => ({ file, send })))), [sends, sendsInBackground]);
+  const shown = useMemo(() => [...onTheWay.map(({ file }) => file), ...files], [onTheWay, files]);
+  function removeShown(index: number) {
+    const sent = onTheWay[index];
+    if (sent) useComposerSendStore.getState().takeAway(identity, sent.send.id, sent.file);
+    else handleFileRemove(index - onTheWay.length);
+  }
+
+  /** What stands there now, also for work that began with an earlier drawing of this field. */
+  const readNow = (): MentionText => (draftId ? useMobileStore.getState().drafts[draftId] ?? NOTHING_WRITTEN : localNow.current);
+
+  /** `alone`: a sticker or a GIF, which leaves the text there. */
+  function emptyField(alone = false) {
+    if (!alone) forgetText(identity);
     if (draftId) {
-      if (useAuthStore.getState().user?.id !== owner) return;
-      useMobileStore.getState().updateDraft(draftId, (current) => {
-        if (current.identity !== draft?.identity) return current;
-        const left = alone ? current : leftAfterSend(current, sentContent);
-        const reply = current.reply?.id === replyingTo?.id ? null : current.reply;
-        return { ...current, ...left, reply };
-      });
-      if (alone) return;
+      useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, ...(alone ? {} : NOTHING_WRITTEN), reply: null }));
     } else {
-      setReplyingTo(null);
-      if (alone) return;
-      setLocal((current) => leftAfterSend(current, sentContent));
+      // The next conversation has a reply of its own.
+      if (!isGone.current) setReplyingTo(null);
+      if (!alone) putLocal(NOTHING_WRITTEN);
     }
+    if (alone) return;
     undoRef.current = undefined;
-    clearSentFiles();
     setCommandQuery(null);
+  }
+
+  /** In the order it was sent, and before what was written since. */
+  function refill(back: Returned) {
+    const { written, files: returned, reply } = back;
+    if (written.text) write(placeText(identity, back, readNow()));
+    if (reply && draftId) useMobileStore.getState().updateDraft(draftId, (d) => ({ ...d, reply: d.reply ?? reply }));
+    else if (reply && !replyingTo) setReplyingTo(reply);
+    if (returned.length) rearrange((now) => placeFiles(identity, back, now));
+  }
+  const takeReturned = useEffectEvent(refill);
+  useEffect(() => onReturned(identity, (back) => takeReturned(back)), [identity]);
+
+  function focusField() {
+    if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
+  /** From here on it belongs to a send, and the field is free for the next message. */
+  function begin(send: Pick<ComposerSend, "written" | "files" | "go" | "alone">) {
+    let id = -1;
+    // First as the field still stands: a channel's bubble flies up from there.
+    flushSync(() => {
+      id = useComposerSendStore.getState().add(identity, { ...send, reply: replyingTo, hasDraft: !!draftId, toOutbox: sendsInBackground });
+    });
+    emptyField(!!send.alone);
+    handOver(send.files);
+    return id;
+  }
+
+  /** What it says and answers is fixed now; the files are those that are left when it goes. */
+  function sendingOf(text: string): NonNullable<ComposerSend["go"]> {
+    const reply = replyingTo?.id;
+    return (left, upload, nonce) => sendMessage(text, left, reply, upload, nonce);
   }
 
   async function handleSend() {
     if (!channelId) return;
     if (!content.trim() && files.length === 0) return;
-    if (isSending) return;
 
     const commandResult = files.length === 0 ? executeChatCommand(content) : null;
     if (commandResult && !commandResult.ok) {
@@ -228,11 +279,10 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     }
 
     if (commandResult?.ok && !("content" in commandResult)) {
-      const success = await executeCommandAction(commandResult);
-      if (success) {
-        clearInput();
-        if (!panel && commandResult.action !== "search") requestAnimationFrame(() => textareaRef.current?.focus());
-      }
+      const held = { id: -1, written: readWritten(), files: [], reply: replyingTo };
+      emptyField();
+      if (!await executeCommandAction(commandResult)) refill(held);
+      else if (commandResult.action !== "search") focusField();
       return;
     }
 
@@ -241,36 +291,50 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
         ? commandResult.content
         : mentionsToTokens(content, mentions).trim();
 
-    await submit(messageContent, files);
+    // More can stand here only when some came back from a send that failed: those wait for the next press.
+    begin({ written: readWritten(), files: files.slice(0, MAX_ATTACHMENTS_PER_MESSAGE), go: sendingOf(messageContent) });
+    focusField();
   }
 
-  async function submit(text: string, attachments: File[]) {
-    // Before the upload bar is touched: it belongs to the send that is running.
-    if (sending.current) return;
-    const upload = attachments.length && !sendsInBackground ? beginUpload() : undefined;
-    await runSend(() => sendMessage(text, attachments, replyingTo?.id, upload)).finally(() => endUpload(upload));
+  /**
+   * From the photo editor, together with what the field holds. What the message does not take, or came to the editor
+   * meanwhile, stays there.
+   */
+  function beginPhotos(): Unfinished {
+    const written = readNow();
+    const held = besidePhotos;
+    const go = sendingOf(mentionsToTokens(written.text, written.mentions).trim());
+    const id = begin({ written, files: held });
+    const store = useComposerSendStore.getState;
+    const giveBack = () => store().cancel(identity, id);
+    return {
+      giveBack,
+      send: (finished) => {
+        const { change, take } = usePhotoSessionStore.getState();
+        const isWanted = store().sends[identity]?.some((send) => send.id === id);
+        const taken = isWanted ? fit(finished.map(({ file }) => file), MAX_ATTACHMENTS_PER_MESSAGE - held.length) : [];
+        const going = finished.filter(({ file }) => taken.includes(file));
+        // Refused, and said so, or the conversation is over: they stay in the editor.
+        if (!going.length) {
+          change(identity, () => ({ part: null, stopper: null }));
+          return giveBack();
+        }
+        const session = take(identity, going.map((one) => one.id));
+        const photos = session && { session, idOf: new Map(going.map((one) => [one.file, one.id])) };
+        store().ready(identity, id, { files: [...held, ...taken], photos, go });
+        focusField();
+      },
+    };
   }
 
-  /** A GIF or a sticker: a message of its own, whatever text and files the composer holds. */
-  const submitAlone = (send: () => Promise<boolean>) => runSend(send, true);
-
-  async function runSend(send: () => Promise<boolean>, alone = false) {
-    if (sending.current) return;
-    sending.current = true;
-    setIsSending(true);
-    try {
-      const attempt = send();
-      running.current = attempt.catch(() => false);
-      if (await attempt) clearInput(content, alone);
-    } finally {
-      sending.current = false;
-      setIsSending(false);
-    }
-    if (!panel) requestAnimationFrame(() => textareaRef.current?.focus());
+  /** A GIF or a sticker: a message of its own, whatever text and files the field holds. */
+  function sendAlone(alone: string, go: ComposerSend["go"]) {
+    begin({ written: NOTHING_WRITTEN, files: [], alone, go });
+    focusField();
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (mentionQuery !== null || hasCommandSuggestion(commandQuery)) {
+    if (mention.query !== null || hasCommandSuggestion(commandQuery)) {
       if (["Enter", "Tab", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
         return;
       }
@@ -300,9 +364,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
       sendTyping();
     }
 
-    const typing = isChatCommand(value) ? null : mentionBeingTyped(edited, cursorPos);
-    if (typing) mentionStartRef.current = typing.start;
-    setMentionQuery(typing?.query ?? null);
+    mention.typed(isChatCommand(value) ? null : edited, cursorPos);
   }
 
   function handleResizeStart(e: React.PointerEvent<HTMLDivElement>) {
@@ -333,30 +395,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-  }
-
-  function handleMentionSelect(mention: MentionSelection) {
-    const start = mentionStartRef.current;
-    if (start < 0) return;
-
-    const cursorPos = textareaRef.current?.selectionStart ?? content.length;
-    const picked = pickMention({ text: content, mentions, before: undoRef.current }, start, cursorPos, mention);
-    write(picked.written);
-    setMentionQuery(null);
-    mentionStartRef.current = -1;
-
-    requestAnimationFrame(() => {
-      if (textareaRef.current) {
-        textareaRef.current.selectionStart = picked.cursor;
-        textareaRef.current.selectionEnd = picked.cursor;
-        textareaRef.current.focus();
-      }
-    });
-  }
-
-  function handleMentionClose() {
-    setMentionQuery(null);
-    mentionStartRef.current = -1;
   }
 
   function handleCommandSelect(usage: string) {
@@ -392,20 +430,17 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     });
   }
 
-  async function handleGifSelect(url: string) {
-    if (!channelId || isSending) return;
+  function handleGifSelect(url: string) {
+    if (!channelId) return;
     setShowGifPicker(false);
-    await submitAlone(() => sendMessage(url, [], replyingTo?.id));
+    const reply = replyingTo?.id;
+    sendAlone(url, (_, upload, nonce) => sendMessage(url, [], reply, upload, nonce));
   }
 
-  /** One after another, and after what is still being sent: a group sends one thing at a time, and no tap may be lost. */
   function handleStickerSelect(sticker: Sticker) {
     if (!sendSticker) return;
     const reply = replyingTo?.id;
-    stickerQueue.current = stickerQueue.current.then(async () => {
-      while (sending.current) await running.current;
-      await submitAlone(() => sendSticker(sticker, reply));
-    }).catch((err) => console.error("[MessageInput] sticker send failed:", err));
+    sendAlone(sticker.id, (_files, _upload, nonce) => sendSticker(sticker, reply, nonce));
   }
 
   useKeyboardPictures(textareaRef, { onSticker: hasStickers ? handleStickerSelect : undefined, onFile: (file) => acceptFiles([file]) });
@@ -435,10 +470,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
     <div className="mobile-bs-actions-list">
       <button className="mobile-bs-action" onClick={() => pickFrom("camera", cameraInputRef)}>
         <span className="mobile-bs-action-icon">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-            <circle cx="12" cy="13" r="4" />
-          </svg>
+          <CameraIcon size={18} />
         </span>
         {t("attachCamera")}
       </button>
@@ -467,13 +499,13 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
   return (
     <div className={phoneComposer ? "input-area phone-composer" : "input-area"}>
-      {mentionQuery !== null && mode !== "dm" && (
+      {mention.query !== null && mode !== "dm" && (
         <MentionAutocomplete
-          query={mentionQuery}
+          query={mention.query}
           participants={participants}
           serverId={serverId}
-          onSelect={handleMentionSelect}
-          onClose={handleMentionClose}
+          onSelect={mention.select}
+          onClose={mention.close}
         />
       )}
 
@@ -492,13 +524,14 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
         />
       )}
 
-      <FilePreview files={files} onRemove={handleFileRemove} />
+      <FilePreview files={shown} onRemove={removeShown}
+        stateOf={(index) => onTheWay[index] && (onTheWay[index].send.stopper ? "going" : "waiting")} />
 
       {uploadProgress && (
         <UploadProgress
           loaded={uploadProgress.loaded}
           total={uploadProgress.total}
-          onCancel={cancelUpload}
+          onCancel={() => useComposerSendStore.getState().stop(identity)}
         />
       )}
 
@@ -524,8 +557,8 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           aria-expanded={phoneComposer ? attachmentsOpen : undefined}
           onClick={() => {
             if (phoneComposer) {
-              if (attachmentsOpen) dock.back();
-              else dock.open("attachments");
+              if (attachmentsOpen) closePanelBack();
+              else openPanel("attachments");
             } else if (isTouch) setShowAttachSheet(true);
             else fileInputRef.current?.click();
           }}
@@ -547,14 +580,14 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           onChange={handleFileSelect}
         />
         {/* accept is a hint to the OS picker, never a security boundary — the MIME whitelist
-            and the size limit are enforced server-side and by validateFiles. */}
+            and the size limit are enforced server-side, the size here too (useComposerFiles). */}
         <input
           ref={mediaInputRef}
           type="file"
           accept="image/*,video/*"
           multiple
           style={{ display: "none" }}
-          onChange={handleFileSelect}
+          onChange={handlePictureSelect}
         />
         {/* capture opens the camera straight away. Not multiple — a shot is one file. */}
         <input
@@ -563,7 +596,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
           accept="image/*"
           capture="environment"
           style={{ display: "none" }}
-          onChange={handleFileSelect}
+          onChange={handlePictureSelect}
         />
 
         {!phoneComposer && (
@@ -574,7 +607,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
 
         <textarea
           ref={textareaRef}
-          onFocus={panel ? dock.returnToKeyboard : undefined}
+          onFocus={panel ? returnToKeyboard : undefined}
           data-tour={mode === "channel" ? "composer" : undefined}
           value={content}
           onChange={handleChange}
@@ -593,7 +626,7 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             onClick={() => {
               if (phoneComposer) {
                 if (showKeyboard) textareaRef.current?.focus({ preventScroll: true });
-                else dock.open("emoji");
+                else openPanel("emoji");
                 return;
               }
               setShowGifPicker(false);
@@ -624,6 +657,22 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             />
           )}
         </div>
+
+        {phoneComposer && (
+          <button
+            type="button"
+            className="input-action-btn composer-camera"
+            title={t("attachCamera")}
+            aria-label={t("attachCamera")}
+            // Goes for the text and the send button, and comes back when nothing is written.
+            data-hidden={hasContent}
+            inert={hasContent}
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => pickFrom("camera", cameraInputRef)}
+          >
+            <CameraIcon />
+          </button>
+        )}
 
         <div style={{ position: "relative" }}>
           {!phoneComposer && <button
@@ -672,6 +721,16 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             )}
           </div>
         )}
+        {photoEditor && (
+          <PhotoEditor sessionKey={identity} maxFiles={photoEditor.maxFiles} maxBytes={photoEditor.maxBytes} hasStickers={hasStickers}
+            recipient={mode === "channel" ? `#${channelName}` : channelName}
+            caption={{
+              // Taken already while the files are made, and still to be seen.
+              text: sends.find((send) => !send.go)?.written.text ?? content, read: readWritten, write, edit: (change) => { sendTyping(); return edit(change); },
+              mentions: mode === "dm" ? undefined : { serverId, participants },
+            }}
+            onCamera={photoEditor.openCamera} onAdmit={photoEditor.admit} onSend={beginPhotos} />
+        )}
         {stickerPlace && <StickersModal place={stickerPlace} onClose={closeStickers} />}
 
         {/* Only the artwork persists across swaps. The live action changes immediately. */}
@@ -682,7 +741,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
               className="input-action-btn input-send-btn"
               title={t("sendMessage")}
               aria-label={t("sendMessage")}
-              disabled={isSending}
               // Keep focus on the textarea so the soft keyboard stays up on send. pointerdown covers
               // touch (mousedown doesn't fire before focus moves on Android), preventing the blur.
               onPointerDown={(e) => e.preventDefault()}
@@ -695,7 +753,6 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
             </button>
           ) : (
             <VoiceRecordButton
-              disabled={isSending}
               phone={phoneComposer}
               onRecorded={(file) => acceptFiles([file])}
             />
@@ -723,11 +780,11 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
         </span>
       )}
       {pickerProps && <>
-        <div ref={dock.slot} className="phone-picker-slot" {...pickerProps} data-snap={dock.snap || undefined} aria-hidden="true" />
+        <div ref={slot} className="phone-picker-slot" {...pickerProps} data-snap={snap || undefined} aria-hidden="true" />
         {createPortal(
           <div
-            ref={dock.sheet}
-            inert={dock.closing}
+            ref={sheet}
+            inert={closing}
             className="phone-picker-drawer"
             {...pickerProps}
           >
@@ -738,13 +795,13 @@ function Composer({ openSearch, draftId }: MessageInputProps & { draftId: string
                 <PhoneExpressionPicker
                   tab={panel}
                   searching={pickerProps["data-mode"] === "search"}
-                  onTab={dock.open}
-                  onSearch={dock.toggleSearch}
+                  onTab={openPanel}
+                  onSearch={toggleSearch}
                   onEmoji={handleEmojiSelect}
                   onGif={handleGifSelect}
                   onSticker={hasStickers ? handleStickerSelect : undefined}
-                  onManageStickers={(place) => { dock.close(); setStickerPlace(place); }}
-                  onClose={dock.close}
+                  onManageStickers={(place) => { closePanel(); setStickerPlace(place); }}
+                  onClose={closePanel}
                 />
               )}
             </div>

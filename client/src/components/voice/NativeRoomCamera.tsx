@@ -29,6 +29,8 @@ export default function NativeRoomCamera() {
     let requested = target.kind === "call" && useP2PCallStore.getState().isVideoOn;
     const current = () => !disposed && useVoiceStore.getState().voiceTarget === target;
     const isOn = () => !!state?.cameras.includes(state.localId);
+    /** What the user asked for. The photo screen may have the camera at the moment. */
+    const isMeant = () => isOn() || !!state?.paused;
     const hidden = () => {
       if (!state || !current()) return;
       void NativeVoice.setHiddenCameras({
@@ -66,9 +68,9 @@ export default function NativeRoomCamera() {
 
     function sync() {
       if (!current()) return;
-      const on = isOn();
+      const on = isMeant();
       const before = useRoomCameraStore.getState().publishingIn;
-      const publishingIn = on && target?.kind === "channel" ? target.channelId : null;
+      const publishingIn = isOn() && target?.kind === "channel" ? target.channelId : null;
       useRoomCameraStore.setState({
         native: state, denied: !!state && !state.allowed, publishingIn,
         controls: state?.allowed ? {
@@ -90,7 +92,7 @@ export default function NativeRoomCamera() {
       if (state && previous !== state.generation && useRoomCameraStore.getState().hidden.size) hidden();
       if (requested && state?.allowed) {
         requested = false;
-        if (!state.cameras.includes(state.localId)) void change(true);
+        if (!isMeant()) void change(true);
       }
       sync();
     }
@@ -102,7 +104,7 @@ export default function NativeRoomCamera() {
         if (!current() || !(error instanceof CameraEffectError)) return;
         reportEffectFailure(error, scope);
         // The app still shows the previous choice, which may be no background at all.
-        if (pending || isOn()) void change(false);
+        if (pending || isMeant()) void change(false);
       }
     }
     void followEffect();

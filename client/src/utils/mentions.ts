@@ -58,6 +58,19 @@ export function readableMentions(
 /** A text being written, who it mentions, and the earlier texts an undo can bring back. */
 export type MentionText = { text: string; mentions: MentionRange[]; before?: MentionText };
 
+export const NOTHING_WRITTEN: MentionText = { text: "", mentions: [] };
+
+/** Two texts as one, the second on a line of its own. */
+export function joinWritten(first: MentionText, second: MentionText): MentionText {
+  if (!first.text) return second;
+  if (!second.text) return first;
+  const shift = first.text.length + 1;
+  return {
+    text: `${first.text}\n${second.text}`,
+    mentions: [...first.mentions, ...second.mentions.map((m) => ({ ...m, start: m.start + shift, end: m.end + shift }))],
+  };
+}
+
 export function mentionsToText(text: string, members: readonly MentionMember[], roles: readonly MentionRole[]): string {
   return readableMentions(text, members, roles).text;
 }

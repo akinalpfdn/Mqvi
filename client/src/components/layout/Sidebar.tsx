@@ -65,6 +65,11 @@ function Sidebar({
     setSection(next);
     preference.remember(next);
   }
+  const showsFriends = isExpanded && !isMobile && section === "friends";
+  useLayoutEffect(() => {
+    useSidebarStore.setState({ showsFriends });
+    return () => useSidebarStore.setState({ showsFriends: false });
+  }, [showsFriends]);
   const prefix = useId();
   const panel = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef<Record<SidebarRoot, number>>({ chats: 0, servers: 0, friends: 0 });

@@ -1,0 +1,276 @@
+/* Below dialogs, sheets and a call that rings: what opens from here opens over it. */
+.photo-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  overflow: hidden;
+  color: var(--shot-ink);
+  background: #000;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.photo-screen .shot-btn { width: var(--mobile-touch-target); height: var(--mobile-touch-target); }
+.photo-screen .shot-btn:is([aria-checked="true"], [aria-pressed="true"], [data-on="true"]) { color: #000; background: var(--shot-ink); }
+.photo-screen input[type="range"] { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--primary); touch-action: none; }
+
+.photo-stage {
+  position: absolute;
+  inset: var(--safe-area-inset-top) var(--safe-area-inset-right) calc(var(--safe-area-inset-bottom) + 68px) var(--safe-area-inset-left);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  touch-action: none;
+}
+.photo-stage > video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.photo-stage > p { max-width: 300px; margin: 0; font-size: 15px; line-height: 1.45; text-align: center; }
+.photo-canvas { display: block; }
+.photo-area { position: relative; overflow: hidden; }
+.photo-area > * { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
+.photo-video, .photo-moving { max-width: none; transform-origin: 0 0; }
+.photo-video { object-fit: fill; background: #000; }
+
+.photo-trim {
+  position: absolute;
+  inset: calc(var(--safe-area-inset-top) + 62px) calc(var(--safe-area-inset-right) + 10px) auto calc(var(--safe-area-inset-left) + 10px);
+  width: min(100% - 20px, 560px);
+  margin-inline: auto;
+}
+.photo-trim-row { display: flex; align-items: center; gap: 8px; }
+.photo-frames { position: relative; flex: 1; min-width: 0; height: 44px; margin-inline: 8px; touch-action: none; }
+.photo-frames-row { display: flex; height: 100%; overflow: hidden; border-radius: 8px; background: var(--shot-glass); }
+.photo-frames-row > img { flex: 1; min-width: 0; height: 100%; object-fit: cover; }
+.photo-kept { position: absolute; inset: 0 calc(100% - var(--end)) 0 var(--start); border: 2px solid var(--shot-ink); border-radius: 8px; pointer-events: none; }
+/* What goes is darker. The strip clips nothing here: the shadow would lie over the buttons. */
+.photo-frames::before, .photo-frames::after { content: ""; position: absolute; inset-block: 0; background: rgba(0, 0, 0, .62); pointer-events: none; }
+.photo-frames::before { left: 0; width: var(--start); border-radius: 8px 0 0 8px; }
+.photo-frames::after { left: var(--end); right: 0; border-radius: 0 8px 8px 0; }
+.photo-playhead { --at: 0%; position: absolute; inset-block: -3px; left: var(--at); width: 2px; border-radius: 1px; background: var(--shot-ink); pointer-events: none; }
+.photo-trim-end { position: absolute; inset-block: -4px; width: 36px; margin-left: -18px; z-index: 1; }
+.photo-trim-end[data-end="startMs"] { left: var(--start); }
+.photo-trim-end[data-end="endMs"] { left: var(--end); }
+.photo-trim-end::before { content: ""; position: absolute; inset: 4px 13px; border-radius: 4px; background: var(--shot-ink); }
+.photo-trim-end:focus-visible { outline: none; }
+.photo-trim-end:focus-visible::before { box-shadow: 0 0 0 2px var(--primary); }
+.photo-note { width: fit-content; margin: 8px auto 0; padding: 4px 12px; border-radius: 999px; background: var(--shot-glass); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+.photo-note[data-problem="true"] { background: var(--red); }
+
+.photo-busy {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: #fff;
+  background: rgba(0, 0, 0, .72);
+  font-size: 15px;
+}
+/* Over the dialog or the settings that asked for the files. */
+.photo-busy-over { position: relative; z-index: 9600; }
+.photo-busy > p { margin: 0; font-variant-numeric: tabular-nums; }
+.photo-busy > .loading-indicator { width: 110px; height: auto; }
+.photo-stage[data-drawing="true"] { cursor: crosshair; }
+
+.photo-top {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: calc(var(--safe-area-inset-top) + 10px) calc(var(--safe-area-inset-right) + 10px) 0 calc(var(--safe-area-inset-left) + 10px);
+  pointer-events: none;
+}
+.photo-top > * { pointer-events: auto; }
+.photo-top > :first-child { margin-right: auto; }
+
+.photo-foot, .photo-panel {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px calc(var(--safe-area-inset-right) + 12px) calc(var(--safe-area-inset-bottom) + 12px) calc(var(--safe-area-inset-left) + 12px);
+}
+/* The keyboard covers the safe area that is kept free below. */
+.photo-foot { translate: 0 calc(var(--keyboard-inset) * -1); }
+.photo-panel { background: linear-gradient(transparent, rgba(0, 0, 0, .75) 30%); }
+.photo-panel > *, .photo-foot > * { width: min(100%, 560px); margin-inline: auto; }
+
+.photo-screen[data-hands-on="true"] :is(.photo-top, .photo-foot, .photo-panel, .photo-trim) { opacity: 0; pointer-events: none; }
+
+.photo-strip.shot-strip { width: fit-content; max-width: min(100%, 560px); }
+.photo-strip > li { opacity: .7; }
+.photo-strip > li[data-current="true"] { opacity: 1; }
+.photo-strip > li[data-current="true"] { box-shadow: 0 0 0 2px var(--shot-ink); }
+.photo-strip .photo-pick { position: static; display: block; width: 100%; height: 100%; padding: 0; }
+.photo-strip .photo-pick::before { content: none; }
+.photo-strip .photo-pick > * { pointer-events: none; }
+
+.photo-foot { padding-bottom: calc(var(--safe-area-inset-bottom) + 8px); }
+.photo-send-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 2px; }
+.photo-recipient {
+  min-width: 0;
+  padding: 8px 16px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(38, 38, 40, .92);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.photo-caption { position: relative; display: flex; align-items: flex-end; border-radius: 26px; background: rgba(24, 24, 27, .94); }
+.photo-caption:focus-within { box-shadow: 0 0 0 2px var(--primary); }
+.photo-caption > button { display: grid; place-items: center; flex: none; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: none; }
+.photo-caption > textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  max-height: 124px;
+  padding: 14px 18px 14px 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  color: inherit;
+  background: none;
+  font: inherit;
+  /* iOS zooms into a field with smaller letters. */
+  font-size: 16px;
+  line-height: 24px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.photo-caption > textarea::placeholder, .photo-text > textarea::placeholder { color: rgba(255, 255, 255, .62); }
+.photo-caption > textarea:first-child { padding-left: 18px; }
+.photo-caption > .mention-popup { left: 0; right: 0; }
+.photo-send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border: 0;
+  border-radius: 50%;
+  color: var(--t-on-primary);
+  background: var(--primary);
+}
+.photo-send > .loading-indicator { width: 34px; height: auto; }
+
+.photo-row { display: flex; align-items: center; gap: 12px; min-height: var(--mobile-touch-target); }
+.photo-tools { display: flex; gap: 6px; }
+.photo-ends { justify-content: space-between; }
+.photo-text-btn { min-height: var(--mobile-touch-target); padding: 0 12px; border: 0; color: inherit; background: none; font: inherit; font-size: 15px; font-weight: 600; }
+.photo-chips { justify-content: center; gap: 8px; }
+.photo-chips > button {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  color: inherit;
+  background: rgba(255, 255, 255, .14);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+.photo-chips > button[aria-checked="true"] { color: #000; background: var(--shot-ink); }
+.photo-dot { display: grid; place-items: center; flex: none; width: 44px; height: 44px; }
+.photo-dot::before { content: ""; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--colour); box-shadow: 0 0 0 1px rgba(255, 255, 255, .4); }
+
+.photo-colours { display: flex; gap: 2px; overflow-x: auto; padding: 2px; scrollbar-width: none; touch-action: pan-x; }
+.photo-colours > button { display: grid; place-items: center; flex: 1 0 36px; height: 40px; padding: 0; border: 0; background: none; }
+.photo-colours > button::before { content: ""; width: 24px; height: 24px; border: 2px solid var(--shot-ink); border-radius: 50%; background: var(--colour); }
+.photo-colours > button[aria-checked="true"]::before { scale: 1.3; }
+
+.photo-bin {
+  position: absolute;
+  bottom: 14px;
+  left: calc(50% - 30px);
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--shot-glass);
+  pointer-events: none;
+}
+.photo-bin[data-over="true"] { background: var(--red); scale: 1.25; }
+
+.photo-cropping { bottom: calc(var(--safe-area-inset-bottom) + 186px); }
+.photo-crop-area { position: relative; }
+/* The shadow darkens what is cut away; the stage clips it. */
+.photo-crop-frame {
+  position: absolute;
+  border: 1px solid var(--shot-ink);
+  background:
+    linear-gradient(rgba(255, 255, 255, .35) 0 0) 33.3% 0 / 1px 100% no-repeat,
+    linear-gradient(rgba(255, 255, 255, .35) 0 0) 66.6% 0 / 1px 100% no-repeat,
+    linear-gradient(rgba(255, 255, 255, .35) 0 0) 0 33.3% / 100% 1px no-repeat,
+    linear-gradient(rgba(255, 255, 255, .35) 0 0) 0 66.6% / 100% 1px no-repeat;
+  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .6);
+}
+.photo-crop-frame > span { position: absolute; width: 40px; height: 40px; translate: -50% -50%; }
+.photo-crop-frame > span::before { content: ""; position: absolute; inset: 12px; border-radius: 50%; background: var(--shot-ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+.photo-crop-frame > :is([data-handle="n"], [data-handle="s"])::before { inset: 17px 9px; border-radius: 3px; }
+.photo-crop-frame > :is([data-handle="e"], [data-handle="w"])::before { inset: 9px 17px; border-radius: 3px; }
+.photo-crop-frame > span { left: 50%; top: 50%; }
+.photo-crop-frame > [data-handle*="n"] { top: 0; }
+.photo-crop-frame > [data-handle*="s"] { top: 100%; }
+.photo-crop-frame > [data-handle*="w"] { left: 0; }
+.photo-crop-frame > [data-handle*="e"] { left: 100%; }
+
+.photo-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: calc(var(--safe-area-inset-top) + 10px) calc(var(--safe-area-inset-right) + 12px) calc(var(--safe-area-inset-bottom) + var(--keyboard-inset) + 10px) calc(var(--safe-area-inset-left) + 12px);
+  background: rgba(0, 0, 0, .6);
+}
+.photo-text > .photo-row { width: 100%; }
+.photo-text > .photo-row > :nth-child(2) { margin-right: auto; margin-left: -4px; }
+/* As the text is drawn on the photo: utils/photoPaint.ts. */
+.photo-text > textarea {
+  field-sizing: content;
+  box-sizing: content-box;
+  min-width: 1ch;
+  max-width: 82%;
+  max-height: 100%;
+  min-height: 1.25em;
+  margin-block: auto;
+  padding: .22em .45em;
+  border: 0;
+  border-radius: .3em;
+  outline: none;
+  resize: none;
+  overflow-y: auto;
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.photo-text-foot { display: flex; flex-direction: column; gap: 6px; width: min(100%, 560px); }
+
+.photo-behind { position: absolute; inset: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .photo-top, .photo-trim { animation: photo-down .24s cubic-bezier(.2, .75, .2, 1); }
+  .photo-foot, .photo-panel, .photo-text-foot { animation: photo-up .24s cubic-bezier(.2, .75, .2, 1); }
+  .photo-canvas { animation: shot-in .18s ease-out; }
+  .photo-text, .photo-busy { animation: shot-in .16s ease-out; }
+  .photo-bin { animation: vpIn .18s ease-out; transition: scale .16s cubic-bezier(.2, .75, .2, 1), background .16s; }
+  .photo-top, .photo-foot, .photo-panel, .photo-trim { transition: opacity .16s; }
+  .photo-strip > li { transition: opacity .16s, box-shadow .16s; }
+  .photo-screen .shot-btn, .photo-chips > button { transition: color .16s, background .16s, scale .12s, opacity .16s; }
+  .photo-colours > button::before { transition: scale .18s cubic-bezier(.2, .75, .2, 1); }
+  .photo-dot::before { transition: background .16s; }
+  .photo-send, .photo-caption > button { transition: scale .12s; }
+  :is(.photo-send, .photo-caption > button):active, .photo-text-btn:active, .photo-chips > button:active { scale: .94; }
+}
+@keyframes photo-down { from { opacity: 0; transform: translateY(-14px); } }
+@keyframes photo-up { from { opacity: 0; transform: translateY(14px); } }

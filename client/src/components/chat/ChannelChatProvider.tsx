@@ -92,15 +92,17 @@ function ChannelChatProvider({
     : false;
 
   // ─── Actions (stable refs) ───
+  /** The one the message is written for: it can go when another server is open. */
+  const sendServerId = targetServerId ?? undefined;
   const sendMessage = useCallback(
     (content: string, files?: File[], replyToId?: string, upload?: UploadOptions) =>
-      storeSendMessage(channelId, content, files, replyToId, explicitServerId, upload),
-    [channelId, storeSendMessage, explicitServerId]
+      storeSendMessage(channelId, content, files, replyToId, sendServerId, upload),
+    [channelId, storeSendMessage, sendServerId]
   );
 
   const sendSticker = useCallback(
-    (sticker: Sticker, replyToId?: string) => storeSendSticker(channelId, sticker, replyToId, explicitServerId),
-    [channelId, storeSendSticker, explicitServerId]
+    (sticker: Sticker, replyToId?: string) => storeSendSticker(channelId, sticker, replyToId, sendServerId),
+    [channelId, storeSendSticker, sendServerId]
   );
 
   const editMessage = useCallback(

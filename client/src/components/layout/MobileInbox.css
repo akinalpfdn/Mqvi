@@ -49,6 +49,7 @@
   text-align: start;
   cursor: pointer;
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 .inbox-row:active, .inbox-requests:active { background: var(--bg-h); }
