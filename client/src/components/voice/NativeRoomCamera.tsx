@@ -4,6 +4,7 @@ import { syncNativeCameraEffect } from "../../camera/nativeCameraEffect";
 import { reportMedia } from "../../errorReporting";
 import { useEffect } from "react";
 import i18n from "../../i18n";
+import { useMicAccessStore } from "../../stores/micAccessStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useCameraEffectStore } from "../../stores/cameraEffectStore";
 import { useRoomCameraStore } from "../../stores/roomCameraStore";
@@ -42,16 +43,18 @@ export default function NativeRoomCamera() {
     });
 
     // The app puts requests in order and follows the last one, so turning off never has to wait.
-    async function change(enabled: boolean, flip = false) {
+    async function change(enabled: boolean, flip = false, automatic = false) {
       if (!state?.allowed || !current() || (pending > 0 && enabled)) return;
       wanted = enabled;
       pending++;
       sync();
       try {
+        // One question at a time: the microphone's has the camera with it.
+        if (enabled && target?.kind === "call") await useMicAccessStore.getState().askForCall(target.callId, true);
         // The app must know the chosen background before it captures anything.
         if (enabled) await syncNativeCameraEffect();
         if (!state || !current() || wanted !== enabled) return;
-        await NativeVoice.changeCamera({ generation: state.generation, enabled, flip });
+        await NativeVoice.changeCamera({ generation: state.generation, enabled, flip, ...(automatic && { automatic }) });
       } catch (error) {
         if (!current()) return;
         if (error instanceof CameraEffectError) {
@@ -92,7 +95,7 @@ export default function NativeRoomCamera() {
       if (state && previous !== state.generation && useRoomCameraStore.getState().hidden.size) hidden();
       if (requested && state?.allowed) {
         requested = false;
-        if (!isMeant()) void change(true);
+        if (!isMeant()) void change(true, false, true);
       }
       sync();
     }

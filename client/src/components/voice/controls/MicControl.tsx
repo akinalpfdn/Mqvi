@@ -6,7 +6,7 @@
 import MediaToggleIcon from "./MediaToggleIcon";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useActiveMicMuted } from "../../../hooks/useActiveAudio";
+import { useActiveMicMuted, useMicMissing } from "../../../hooks/useActiveAudio";
 import { useP2PCallStore } from "../../../stores/p2pCallStore";
 import AudioDevicePopup from "../../layout/AudioDevicePopup";
 import ControlChevron from "./ControlChevron";
@@ -25,7 +25,8 @@ function MicControl({ variant, onToggleMute, tourId, showOptions = true, locked 
   const { t } = useTranslation("voice");
   const isMuted = useActiveMicMuted() || locked;
   const system = useP2PCallStore((s) => s.systemMuted);
-  const label = system ? t("systemMuted")
+  const isMissing = useMicMissing();
+  const label = system ? t("systemMuted") : isMissing ? t("micNoAccess")
     : locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute");
   const classes = VOICE_CONTROL_CLASSES[variant];
   // State, not a ref: the popup anchors to this element and render may not read a ref.

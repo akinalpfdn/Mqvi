@@ -137,9 +137,9 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         val isDeafened = call.getBoolean("isDeafened") ?: false
         val e2eePassphrase = call.getString("e2eePassphrase")?.takeIf { it.isNotEmpty() }
         val moveKey = call.getString("moveKey")?.takeIf { it.isNotEmpty() }
-        // The page asks for the mic before it joins (devicePermissions.ts); a mic it cannot open
-        // must fail here rather than leave the call claiming to be live.
-        if (call.getString("adoptFrom") == null && !isMuted && !hasMicPermission()) {
+        // The page asks for the mic before it joins a channel (devicePermissions.ts); a mic it cannot open must fail here
+        // rather than leave it claiming to be live. A call goes on without: the page says that the user is not heard.
+        if (call.getString("callId") == null && !isMuted && !hasMicPermission()) {
             call.reject("Microphone permission not granted")
             return
         }
@@ -213,7 +213,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
             call.reject("enabled is required")
             return
         }
-        if (enabled && !hasMicPermission()) {
+        if (enabled && !hasMicPermission() && host.owner == null) {
             call.reject("Microphone permission not granted")
             return
         }
@@ -500,6 +500,8 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
         if (host.page === this) {
             host.routes.refresh()
             host.replayMute()
+            // It can have been allowed in the settings.
+            host.microphoneChanged()
         }
         picture?.resume() ?: engine.setInForeground(true)
         if (host.owner?.fromRing == true) offerCall()
@@ -666,6 +668,7 @@ internal class NativeVoicePlugin : Plugin(), VoiceEngine.Listener {
     @PluginMethod
     fun changeCamera(call: PluginCall) {
         if (call.getBoolean("enabled") == true && !hasCameraPermission()) {
+            if (call.getBoolean("automatic") == true && host.isCameraRefused) return call.resolve()
             requestPermissionForAlias("camera", call, "cameraPermissionResult")
         } else cameraPermissionResult(call)
     }

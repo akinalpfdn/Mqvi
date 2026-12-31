@@ -44,6 +44,7 @@ public class VoiceCallService extends Service {
     private String shownId;
     private String systemId;
     private boolean showingCamera;
+    private boolean showingMicrophone;
     private String delegatedId;
 
     private void trace(String step) {
@@ -104,18 +105,11 @@ public class VoiceCallService extends Service {
             if (result != null) result.send(Activity.RESULT_CANCELED, null);
             stopSelf(startId);
         } else if (system != null) {
-            if (system.equals(systemId)) {
-                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    host.answerFromSystem(system);
-                } else {
-                    host.end(system);
-                }
-            }
+            if (system.equals(systemId)) host.answerFromSystem(system);
             if (host.getOngoingId() == null && !host.getEngine().getHasRoom()) stopSelf(startId);
         } else if (answer) {
             RingAction ring = RingAction.Companion.read(this, intent);
             if (ring != null && host.getOngoingId() == null &&
-                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                 P2PCallPlugin.Companion.takeNotification(this, ring.getId())) {
                 host.answer(ring, video, approved -> {
                     if (result != null) result.send(approved ? Activity.RESULT_OK : Activity.RESULT_CANCELED, null);
@@ -145,23 +139,32 @@ public class VoiceCallService extends Service {
         }
     }
 
+    /**
+     * Android refuses the microphone type to an app without its permission. The call goes on as a phone call then, which
+     * needs none: the user hears, and is heard once the permission is there. waitsForScreen: refused while locked before.
+     */
+    static int types(boolean telecom, boolean waitsForScreen, boolean microphone, boolean camera) {
+        int type = telecom || !microphone ? ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL : 0;
+        if (microphone && !waitsForScreen) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        if (camera) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+        return type;
+    }
+
     private boolean update(boolean force) {
         String id = host.getOngoingId();
+        boolean microphone = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         RoomCameras.State state = host.getEngine().getCameras().getState();
         boolean camera = host.getStartingCamera() ||
             (state != null && state.getCameras().contains(state.getLocalId()));
-        if (!force && camera == showingCamera && java.util.Objects.equals(id, shownId)) return true;
+        if (!force && camera == showingCamera && microphone == showingMicrophone &&
+            java.util.Objects.equals(id, shownId)) return true;
         Notification notification = buildNotification(id);
         try {
             if (Build.VERSION.SDK_INT >= 30) {
                 boolean telecom = id != null && id.equals(systemId);
-                int type = telecom ? ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL : 0;
-                if (!telecom || !id.equals(delegatedId) || MainActivity.isAppForeground) {
-                    type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-                }
-                if (camera) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-                boolean allowDelegation = telecom && Build.VERSION.SDK_INT >= 34 &&
-                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+                boolean waitsForScreen = telecom && id.equals(delegatedId) && !MainActivity.isAppForeground;
+                int type = types(telecom, waitsForScreen, microphone, camera);
+                boolean allowDelegation = telecom && Build.VERSION.SDK_INT >= 34 && microphone;
                 int used = promote(type, allowDelegation, requested ->
                     startForeground(NOTIFICATION_ID, notification, requested));
                 if (used != type) trace("microphone service denied, phoneCall started");
@@ -171,6 +174,7 @@ public class VoiceCallService extends Service {
             }
             shownId = id;
             showingCamera = camera;
+            showingMicrophone = microphone;
             return true;
         } catch (SecurityException | IllegalStateException denied) {
             trace("foreground failed: " + denied.getClass().getSimpleName());

@@ -8,6 +8,12 @@ From a **DM** or a friend's **profile**, start a **voice call** or a **video cal
 
 ![the voice/video call buttons on a profile card](assets/calls-1.png)
 
+## Answer on your phone
+
+Answer from the **notification**, the **lock screen** or inside the app. Your first call asks for the microphone. If you **don't allow it**, the call goes on: you hear the other person, but they can't hear you. You can allow it later from the **No microphone access** card on the call screen.
+
+On iPhone and iPad, the first call you answer from the lock screen asks once you **open Mqvi**.
+
 ## In the call
 
 Toggle your **mic** and **camera**, or **share your screen**. Make the other person's video **fullscreen**, and **right-click** it to adjust their volume.

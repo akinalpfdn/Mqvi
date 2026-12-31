@@ -30,6 +30,7 @@ import VoiceParticipantLive from "./VoiceParticipantLive";
 import UserAvatarButton from "../shared/UserAvatarButton";
 import { identityToUser } from "../../utils/identityUser";
 import { useLongPressContextMenu } from "../../hooks/useLongPressContextMenu";
+import { useMicMissing } from "../../hooks/useActiveAudio";
 import { useSpeakingHold } from "../../hooks/useSpeakingHold";
 import { resolveAssetUrl } from "../../utils/constants";
 
@@ -74,7 +75,8 @@ function VoiceParticipantTile({ userId, rawSpeaking, fallbackName, callMedia, ca
   const localMuted = useVoiceStore((s) => !!call && userId === currentUserId && s.isMuted);
   const localDeafened = useVoiceStore((s) => !!call && userId === currentUserId && s.isDeafened);
   const blocked = useP2PCallStore((s) => !!call && s.activeCall?.id === call.id && s.systemMuted && userId === currentUserId);
-  const isMuted = callMedia ? (userId === currentUserId ? localMuted || blocked : callMedia.muted) : voiceState?.is_muted;
+  const isMissing = useMicMissing();
+  const isMuted = callMedia ? (userId === currentUserId ? localMuted || blocked || isMissing : callMedia.muted) : voiceState?.is_muted;
   const isDeafened = callMedia ? localDeafened : voiceState?.is_deafened;
   const isServerMuted = !call && !!voiceState?.is_server_muted;
   const isServerDeafened = !call && !!voiceState?.is_server_deafened;

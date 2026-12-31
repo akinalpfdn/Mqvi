@@ -4,11 +4,44 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import net.mqvi.app.voice.AnswerCallActivity.Step
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnswerCallActivityTest {
+    private fun next(started: Boolean = false, mic: Boolean = false, asked: Boolean = false, ringing: Boolean = true,
+                     locked: Boolean = false, canUnlock: Boolean = true) =
+        AnswerCallActivity.nextStep(started, mic, asked, ringing, locked, canUnlock)
+
+    @Test
+    fun answersAtOnceWithThePermissionLockedOrNot() {
+        for (locked in listOf(false, true)) assertEquals(Step.ANSWER, next(mic = true, locked = locked))
+    }
+
+    @Test
+    fun asksBeforeItAnswersAndAfterTheUnlock() {
+        assertEquals(Step.ASK, next())
+        assertEquals(Step.UNLOCK, next(locked = true))
+        // Before Android 8 no app can ask for the unlock: heard one way, the call is still answered.
+        assertEquals(Step.ANSWER, next(locked = true, canUnlock = false))
+    }
+
+    @Test
+    fun answersWhateverTheUserSaidButNotACallThatIsOver() {
+        for (mic in listOf(false, true)) {
+            assertEquals(Step.ANSWER, next(mic = mic, asked = true))
+            assertEquals(Step.LEAVE, next(mic = mic, asked = true, ringing = false))
+        }
+    }
+
+    @Test
+    fun waitsForTheAnswerThatIsOnItsWay() {
+        // The service has taken the notification: nothing rings any more.
+        assertEquals(Step.ANSWER, next(started = true, asked = true, ringing = false))
+    }
+
     @Test
     fun rotationDuringAnswerReusesTheServiceResult() = runTest {
         val attempt = AnswerCallActivity.Attempt()

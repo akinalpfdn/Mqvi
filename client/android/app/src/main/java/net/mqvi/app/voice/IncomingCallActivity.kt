@@ -1,7 +1,5 @@
 package net.mqvi.app.voice
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
@@ -52,9 +50,7 @@ class IncomingCallActivity : ComponentActivity() {
             answer.contentDescription = getString(R.string.answer_video_call)
         }
         answer.setOnClickListener {
-            if (live() && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                startActivity(ring.answer(this, video))
-            }
+            if (live()) startActivity(ring.answer(this, video))
             finish()
         }
         lifecycleScope.launch {

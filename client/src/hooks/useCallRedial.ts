@@ -25,10 +25,6 @@ export function useCallRedial(connected: boolean) {
       const auth = useAuthStore.getState();
       if (!request.status || disposed || !isAppInForeground() || !auth.isSessionConfirmed || auth.user?.id !== account) return;
       const calls = useP2PCallStore.getState();
-      if (request.status === "microphone") {
-        useToastStore.getState().addToast("error", i18n.t("settings:callMicError"));
-        return;
-      }
       if (request.status !== "ready" || !request.peer || request.peer === account ||
           calls.activeCall || calls.incomingCall || calls.systemRingingCallId || calls._adoptCandidate ||
           useVoiceStore.getState().currentVoiceChannelId) {

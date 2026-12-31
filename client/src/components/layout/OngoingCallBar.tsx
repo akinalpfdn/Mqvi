@@ -16,7 +16,7 @@ import { useServerStore } from "../../stores/serverStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useUIStore, type Tab } from "../../stores/uiStore";
-import { useActiveMicMuted } from "../../hooks/useActiveAudio";
+import { useActiveMicMuted, useMicMissing } from "../../hooks/useActiveAudio";
 import { DirectCallStatus, RoomStatus } from "./CallStatus";
 
 type OngoingCallBarProps = {
@@ -50,7 +50,8 @@ function OngoingCallBar({ onToggleMute, onDisconnect, onReturn, enteringRoom }: 
   const locked = !call && restricted;
   const system = useP2PCallStore((s) => call && s.systemMuted);
   const isMuted = locked || localMute;
-  const muteLabel = system ? t("systemMuted")
+  const isMissing = useMicMissing();
+  const muteLabel = system ? t("systemMuted") : isMissing ? t("micNoAccess")
     : locked ? t("serverMuted") : isMuted ? t("unmute") : t("mute");
   const ringing = call?.status === "ringing";
 

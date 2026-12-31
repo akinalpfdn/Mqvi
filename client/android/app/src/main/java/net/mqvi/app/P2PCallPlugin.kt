@@ -2,7 +2,6 @@ package net.mqvi.app
 
 import android.Manifest
 import android.app.NotificationManager
-import android.content.pm.PackageManager
 import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -13,10 +12,14 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
+import net.mqvi.app.voice.MicAccess
 import net.mqvi.app.voice.RingAction
 import net.mqvi.app.voice.RingWindow
 import net.mqvi.app.voice.TelecomRedial
@@ -30,7 +33,10 @@ import net.mqvi.app.voice.VoiceHost
  * iOS registers a different surface under the same "P2PCall" name (CallKit + VoIP token);
  * callers route by platform in src/native/p2pCall.ts.
  */
-@CapacitorPlugin(name = "P2PCall")
+@CapacitorPlugin(name = "P2PCall", permissions = [
+    Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+    Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
+])
 class P2PCallPlugin : Plugin() {
 
     // BridgeActivity forwards both its initial launch and later singleTask intents here.
@@ -64,13 +70,42 @@ class P2PCallPlugin : Plugin() {
                 when {
                     !MainActivity.isAppForeground || VoiceHost.busy() || rings(app).isRinging(SystemClock.elapsedRealtime()) ->
                         response.put("status", "unavailable")
-                    app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
-                        response.put("status", "microphone")
                     else -> response.put("status", "ready").put("peer", target.peer).put("video", target.video)
                 }
                 call.resolve(response)
             }
         }
+    }
+
+    /**
+     * { request, call_id, camera }. { status: "granted" | "prompt" | "denied", asked_for }: denied is when only the settings
+     * help, asked_for the call the user was last asked for. The iOS half has the same method.
+     */
+    @PluginMethod
+    fun microphoneAccess(call: PluginCall) {
+        activity.runOnUiThread {
+            if (call.getBoolean("request") != true || !MainActivity.isAppForeground || MicAccess.of(activity) != MicAccess.Status.PROMPT) {
+                return@runOnUiThread microphoneAnswered(call)
+            }
+            val withCamera = call.getBoolean("camera") == true && getPermissionState("camera") != PermissionState.GRANTED
+            // The user's own press on the call screen names none.
+            call.getString("call_id")?.let { VoiceHost.get(context).noteAsked(it, withCamera) }
+            MicAccess.noteAsked(context)
+            requestPermissionForAliases(if (withCamera) arrayOf("microphone", "camera") else arrayOf("microphone"), call, "microphoneAnswered")
+        }
+    }
+
+    @PermissionCallback
+    private fun microphoneAnswered(call: PluginCall) {
+        val host = VoiceHost.get(context)
+        host.microphoneChanged()
+        call.resolve(JSObject().put("status", MicAccess.of(activity).name.lowercase()).put("asked_for", host.micAskedFor))
+    }
+
+    @PluginMethod
+    fun openMicrophoneSettings(call: PluginCall) {
+        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        call.resolve()
     }
 
     @PluginMethod

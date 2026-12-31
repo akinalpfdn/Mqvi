@@ -204,7 +204,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
             }
         })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.setInForeground(true) }
+            MainActor.assumeIsolated {
+                self?.setInForeground(true)
+                // The system's question took the screen: a call answered without the microphone may have it now.
+                self?.mic.refresh()
+            }
         })
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.setInForeground(false) }
@@ -1158,7 +1162,11 @@ public class NativeVoicePlugin: CAPPlugin, CAPBridgedPlugin, RoomDelegate {
     private final class RoomMic: MicTarget {
         private let room: Room
         init(_ room: Room) { self.room = room }
-        var mayPublish: Bool { NativeVoicePlugin.mayPublishMic(room.localParticipant.permissions) }
+        /// Without the phone's permission the user's own switch is kept, and applied once it is there.
+        var mayPublish: Bool {
+            AVAudioSession.sharedInstance().recordPermission == .granted
+                && NativeVoicePlugin.mayPublishMic(room.localParticipant.permissions)
+        }
         var isEnabled: Bool { room.localParticipant.isMicrophoneEnabled() }
         func setEnabled(_ enabled: Bool) async throws {
             try await room.localParticipant.setMicrophone(enabled: enabled)
@@ -1379,18 +1387,6 @@ private extension NativeVoicePlugin {
         var generation = attempt
         do {
             guard direct.generation == attempt, direct.pending == id else { return }
-            let session = AVAudioSession.sharedInstance()
-            if session.recordPermission == .undetermined && UIApplication.shared.applicationState != .background {
-                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                    session.requestRecordPermission { _ in done.resume() }
-                }
-            }
-            guard direct.generation == attempt, direct.pending == id else { return }
-            guard session.recordPermission == .granted else {
-                CallManager.record("callkit.answer.permission_denied")
-                CallTransport.decline(ring)
-                throw CancellationError()
-            }
             let (owner, url, token) = try await CallTransport.answer(ring)
             // Never cancel an answer request in flight. Release an already accepted call
             // if the user hung up or the provider reset before the response arrived.

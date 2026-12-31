@@ -1,20 +1,31 @@
 import { useEffect, useRef } from "react";
 import { findAdoptableNativeCall } from "../../native/callRoom";
+import { isAppInForeground, useAppFocusStore } from "../../stores/appFocusStore";
 import { useAuthStore } from "../../stores/authStore";
 import { handleMovedNatively } from "../../stores/callMove";
+import { useMicAccessStore } from "../../stores/micAccessStore";
 import { useNativeAudioRouteStore } from "../../stores/nativeAudioRouteStore";
 import { keepAliveMsOf, useP2PCallStore } from "../../stores/p2pCallStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { getCapacitorPlatform, SERVER_URL } from "../../utils/constants";
 import { remoteAudioGains } from "../../utils/remoteAudioGain";
 import { INSTANCE_ID } from "../../utils/deviceId";
-import { ensureMicPermission } from "../../utils/devicePermissions";
 import { NativeVoice, nativeVoiceReleased, startVoiceCallService } from "../../utils/nativePlugins";
+
+/** Asked once for each call. The call goes on whatever the answer is. */
+function askForMic(callId: string) {
+  return useMicAccessStore.getState().askForCall(callId, useP2PCallStore.getState().isVideoOn);
+}
 
 /** A ringing notification can answer while the app is asleep or before the first page loads. */
 export default function NativeDirectCall({ connected, dropped }: { connected: () => void; dropped: () => void }) {
   const target = useVoiceStore((s) => s.voiceTarget);
   const token = useVoiceStore((s) => s.livekitToken);
+  const isForeground = useAppFocusStore((s) => s.isForeground === true);
+  // A headset can answer behind the lock screen, and the user can come back from the settings.
+  useEffect(() => {
+    if (isForeground && target?.kind === "call" && token) void askForMic(target.callId);
+  }, [isForeground, target, token]);
   // PushKit can answer before the next page mounts, including from a muted channel.
   useEffect(() => {
     if (getCapacitorPlatform() !== "ios") return;
@@ -76,7 +87,7 @@ export default function NativeDirectCall({ connected, dropped }: { connected: ()
       if (!current()) return;
       const adoption = useP2PCallStore.getState()._adopted;
       const adoptFrom = adoption?.callId === target.callId ? adoption?.instanceId : undefined;
-      if (!adoptFrom && !await ensureMicPermission()) throw new Error("Microphone unavailable");
+      if (!adoptFrom && isAppInForeground()) await askForMic(target.callId);
       if (!current()) return;
       await startVoiceCallService("p2p");
       if (!current()) return;

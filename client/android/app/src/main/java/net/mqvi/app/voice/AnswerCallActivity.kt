@@ -1,7 +1,10 @@
 package net.mqvi.app.voice
 
+import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -10,6 +13,8 @@ import android.os.ResultReceiver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -19,9 +24,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import net.mqvi.app.MainActivity
+import net.mqvi.app.P2PCallPlugin
 import net.mqvi.app.VoiceCallService
 
-/** Only private call activities may cover the lock screen. Never unlock the device. */
+/** Only private call activities may cover the lock screen. None unlocks the device by itself. */
 internal fun Activity.showCallWhenLocked() {
     if (Build.VERSION.SDK_INT >= 27) {
         setShowWhenLocked(true)
@@ -33,19 +39,41 @@ internal fun Activity.showCallWhenLocked() {
     }
 }
 
-/** Neutral window while the native service joins. */
+/**
+ * Neutral window while the native service joins. Without the microphone permission it asks first, over the ringing: the
+ * server hears of the answer only once the user has decided. Refused, the call is answered all the same, and is not heard.
+ */
 class AnswerCallActivity : ComponentActivity() {
     companion object {
         const val EXTRA_RESULT = "net.mqvi.app.ANSWER_RESULT"
+
+        /** What comes next. [mic]: allowed. [asked]: here, for this call. [canUnlock]: Android lets an app ask for that. */
+        internal fun nextStep(started: Boolean, mic: Boolean, asked: Boolean, ringing: Boolean, locked: Boolean, canUnlock: Boolean) = when {
+            started || (mic && !asked) -> Step.ANSWER
+            // Ended or answered elsewhere while the question was open.
+            asked -> if (ringing) Step.ANSWER else Step.LEAVE
+            locked -> if (canUnlock) Step.UNLOCK else Step.ANSWER
+            else -> Step.ASK
+        }
     }
+
+    internal enum class Step { UNLOCK, ASK, ANSWER, LEAVE }
 
     private val attempt by lazy { ViewModelProvider(this)[Attempt::class.java] }
     private var waiting: Job? = null
+    private val question = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // onResume goes on from here.
+        attempt.asking = false
+        attempt.asked = true
+    }
+
+    private fun isAllowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (RingAction.read(this, intent) == null || (savedInstanceState != null && !attempt.started)) {
+        val isKnown = attempt.started || attempt.asking || attempt.asked
+        if (RingAction.read(this, intent) == null || (savedInstanceState != null && !isKnown)) {
             finish()
             return
         }
@@ -56,8 +84,40 @@ class AnswerCallActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (isFinishing) return
+        if (isFinishing || attempt.asking) return
         val id = intent.data?.schemeSpecificPart ?: return finish()
+        val step = nextStep(attempt.started, isAllowed(Manifest.permission.RECORD_AUDIO), attempt.asked,
+            P2PCallPlugin.rings(this).current.value == id, getSystemService(KeyguardManager::class.java).isKeyguardLocked,
+            Build.VERSION.SDK_INT >= 26)
+        when (step) {
+            Step.UNLOCK -> unlock { ask(id) }
+            Step.ASK -> ask(id)
+            Step.ANSWER -> answer(id)
+            Step.LEAVE -> finish()
+        }
+    }
+
+    /** Android's own unlock: its permission question does not show over the lock screen. Given up, the call goes on ringing. */
+    @RequiresApi(26)
+    private fun unlock(then: () -> Unit) {
+        attempt.asking = true
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() = then()
+            override fun onDismissCancelled() = finish()
+            override fun onDismissError() = finish()
+        })
+    }
+
+    private fun ask(id: String) {
+        attempt.asking = true
+        val withCamera = intent.action == RingAction.ANSWER_VIDEO && !isAllowed(Manifest.permission.CAMERA)
+        VoiceHost.get(applicationContext).noteAsked(id, withCamera)
+        MicAccess.noteAsked(this)
+        question.launch(listOfNotNull(Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CAMERA.takeIf { withCamera }).toTypedArray())
+    }
+
+    private fun answer(id: String) {
         waiting = lifecycleScope.launch {
             val open = attempt.awaitCall(id, { VoiceHost.get(applicationContext).owner?.callId }, ::dispatch)
             if (!isFinishing && open) {
@@ -96,6 +156,10 @@ class AnswerCallActivity : ComponentActivity() {
     class Attempt : ViewModel() {
         var started = false
             private set
+
+        /** Android's question, or its unlock before it, is on the screen. */
+        var asking = false
+        var asked = false
         private val approved = CompletableDeferred<Boolean>()
 
         fun complete(success: Boolean) {

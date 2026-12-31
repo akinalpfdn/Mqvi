@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import { useAppFocusStore } from "../../stores/appFocusStore";
 import { useAppUpdateStore } from "../../stores/appUpdateStore";
+import { useMicAccessStore } from "../../stores/micAccessStore";
 import { useP2PCallStore } from "../../stores/p2pCallStore";
 import { useToastStore } from "../../stores/toastStore";
 import { handleBack } from "../../utils/backStack";
@@ -25,6 +26,7 @@ beforeEach(() => {
   access.fullScreenAccess.mockResolvedValue(denied);
   access.openFullScreenSettings.mockResolvedValue(undefined);
   useAppFocusStore.setState({ isForeground: true });
+  useMicAccessStore.setState({ status: null });
 });
 
 afterEach(() => {
@@ -101,29 +103,23 @@ describe("full-screen call permission", () => {
   });
 });
 
-describe("CallKit microphone access", () => {
+describe("the microphone on iOS", () => {
   beforeEach(() => { access.ios = true; });
 
-  it("waits for a tap, then uses the native grant and never opens Android settings", async () => {
-    access.microphoneAccess.mockResolvedValueOnce({ status: "prompt" }).mockResolvedValue({ status: "granted" });
-    render(<CallAccessPrompt />);
-    const button = await screen.findByText("Continue");
-    expect(access.microphoneAccess).toHaveBeenCalledExactlyOnceWith();
-    fireEvent.click(button);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(access.microphoneAccess).toHaveBeenLastCalledWith({ request: true });
+  it("should not ask at the first start", async () => {
+    access.microphoneAccess.mockResolvedValue({ status: "prompt" });
+    await act(async () => { render(<><CallAccessPrompt /><CallAccessSetting /></>); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(access.microphoneAccess).not.toHaveBeenCalledWith(expect.objectContaining({ request: true }));
     expect(access.fullScreenAccess).not.toHaveBeenCalled();
   });
 
-  it("links to settings on denial and rechecks the device when returning", async () => {
-    access.microphoneAccess.mockResolvedValueOnce({ status: "prompt" }).mockResolvedValue({ status: "denied" });
-    const prompt = render(<CallAccessPrompt />);
-    fireEvent.click(await screen.findByText("Continue"));
+  it("should lead to the settings once it was refused, and recheck when returning", async () => {
+    access.microphoneAccess.mockResolvedValue({ status: "denied" });
+    render(<CallAccessSetting />);
     fireEvent.click(await screen.findByText("Open Settings"));
     expect(access.openMicrophoneSettings).toHaveBeenCalledOnce();
-    prompt.unmount();
-    render(<CallAccessSetting />);
-    await screen.findByText("Open Settings");
     act(() => useAppFocusStore.setState({ isForeground: false }));
     access.microphoneAccess.mockResolvedValue({ status: "granted" });
     await act(async () => useAppFocusStore.setState({ isForeground: true }));

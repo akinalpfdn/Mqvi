@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
@@ -82,8 +81,8 @@ class MqviMessagingService : MessagingService() {
         val ring = RingAction.read(this, callId, registration, data["ring_key"], title, peer, video,
             if (group) data["ring_id"] ?: return else null, groupId)
         if (group && ring == null) return
-        val eligible = ring != null && Build.VERSION.SDK_INT >= 26 &&
-            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        // Without the microphone permission too: the answer asks for it (AnswerCallActivity).
+        val eligible = ring != null && Build.VERSION.SDK_INT >= 26
         val silent = MainActivity.isAppForeground
         if (silent && !eligible) return
         val window = P2PCallPlugin.rings(this)
@@ -164,16 +163,11 @@ class MqviMessagingService : MessagingService() {
         view.setTextViewText(R.id.incoming_caller, title)
         view.setTextViewText(R.id.incoming_call_type, body)
         view.setOnClickPendingIntent(R.id.incoming_decline, ring.intent(this, false))
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            if (isVideo) {
-                view.setImageViewResource(R.id.incoming_answer, R.drawable.mqvi_ic_call_answer_video)
-                view.setContentDescription(R.id.incoming_answer, getString(R.string.answer_video_call))
-            }
-            view.setOnClickPendingIntent(R.id.incoming_answer, ring.intent(this, answer = true, video = isVideo))
-        } else {
-            view.setViewVisibility(R.id.incoming_answer, View.GONE)
+        if (isVideo) {
+            view.setImageViewResource(R.id.incoming_answer, R.drawable.mqvi_ic_call_answer_video)
+            view.setContentDescription(R.id.incoming_answer, getString(R.string.answer_video_call))
         }
+        view.setOnClickPendingIntent(R.id.incoming_answer, ring.intent(this, answer = true, video = isVideo))
         return view
     }
 

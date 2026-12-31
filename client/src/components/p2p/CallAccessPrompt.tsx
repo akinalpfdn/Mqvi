@@ -7,9 +7,10 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { useSpotlightStore } from "../../stores/spotlightStore";
 import { useVoiceStore } from "../../stores/voiceStore";
 import { handled, remember } from "../../hooks/useCallAccess";
+import { getCapacitorPlatform } from "../../utils/constants";
 import AccessDialog from "./AccessDialog";
 
-/** Only offer the next permission while the signed-in app is idle. */
+/** Android's calls over the lock screen, offered while the signed-in app is idle. A call asks for the microphone itself. */
 export function CallAccessPrompt() {
   const foreground = useAppFocusStore((s) => s.isForeground);
   const updating = useAppUpdateStore((s) => s.promptVisible);
@@ -20,6 +21,6 @@ export function CallAccessPrompt() {
   const calling = useP2PCallStore((s) => !!(s.systemRingingCallId || s.incomingCall || s.activeCall || s._adoptCandidate));
   const [dismissed, setDismissed] = useState(handled);
 
-  if (dismissed || !foreground || updating || recovering || settings || tour || inVoice || calling) return null;
+  if (getCapacitorPlatform() !== "android" || dismissed || !foreground || updating || recovering || settings || tour || inVoice || calling) return null;
   return <AccessDialog dismiss={() => { remember(); setDismissed(true); }} />;
 }
